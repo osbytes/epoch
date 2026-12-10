@@ -1,7 +1,7 @@
 {
   "name": "@epochflow/core",
-  "version": "0.1.0",
-  "description": "Epoch Flow \u2014 framework-agnostic store, guarded navigation, validation and drafts for multi-step forms",
+  "version": "0.2.0",
+  "description": "Epoch Flow — framework-agnostic store, guarded navigation, validation and drafts for multi-step forms",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

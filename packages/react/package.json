@@ -1,7 +1,7 @@
 {
   "name": "@epochflow/react",
-  "version": "0.1.0",
-  "description": "Epoch Flow \u2014 React bindings for multi-step form orchestration",
+  "version": "0.2.0",
+  "description": "Epoch Flow — React bindings for multi-step form orchestration",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
