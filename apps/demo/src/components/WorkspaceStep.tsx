@@ -3,14 +3,12 @@ import { useFormFlow } from '@epochflow/react'
 import type { OnboardingData } from '../schema'
 
 export function WorkspaceStep(): JSX.Element {
-  const { values, errors, setValues, validateCurrentStep, next } =
-    useFormFlow<OnboardingData>()
+  const { values, errors, setValues, next } = useFormFlow<OnboardingData>()
 
   const handleNext = useCallback((): void => {
-    void validateCurrentStep().then((stepErrors) => {
-      if (stepErrors === null) next()
-    })
-  }, [validateCurrentStep, next])
+    // next() validates the current step and only moves on when it passes.
+    void next()
+  }, [next])
 
   const updateWorkspaceName = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>): void => {

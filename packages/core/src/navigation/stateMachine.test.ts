@@ -52,3 +52,23 @@ describe('isLastStep', () => {
     expect(isLastStep<string>([], 'personal')).toBe(false)
   })
 })
+
+describe('navigation with inactive steps', () => {
+  const isActive = (stepName: StepName): boolean => stepName !== 'contact'
+
+  it('should skip inactive steps forward and back', () => {
+    expect(getNextStep(steps, 'personal', isActive)).toBe('review')
+    expect(getPreviousStep(steps, 'review', isActive)).toBe('personal')
+  })
+
+  it('should treat the last active step as the last step', () => {
+    const onlyFirst = (stepName: StepName): boolean => stepName === 'personal'
+
+    expect(isLastStep(steps, 'personal', onlyFirst)).toBe(true)
+  })
+
+  it('should still navigate away from an inactive current step', () => {
+    expect(getNextStep(steps, 'contact', isActive)).toBe('review')
+    expect(getPreviousStep(steps, 'contact', isActive)).toBe('personal')
+  })
+})

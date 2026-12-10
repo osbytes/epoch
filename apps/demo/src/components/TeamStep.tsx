@@ -18,14 +18,13 @@ function isTeamSize(value: string): value is OnboardingData['teamSize'] {
 }
 
 export function TeamStep(): JSX.Element {
-  const { values, errors, setValues, validateCurrentStep, next, back } =
+  const { values, errors, setValues, next, back } =
     useFormFlow<OnboardingData>()
 
   const handleNext = useCallback((): void => {
-    void validateCurrentStep().then((stepErrors) => {
-      if (stepErrors === null) next()
-    })
-  }, [validateCurrentStep, next])
+    // next() validates the current step and only moves on when it passes.
+    void next()
+  }, [next])
 
   const updateTeamSize = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>): void => {

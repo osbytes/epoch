@@ -103,7 +103,28 @@ describe('useFormFlow', () => {
     expect(screen.getByTestId('can-back')).toHaveTextContent('no')
   })
 
-  it('should update state when next is called', () => {
+  it('should update state when next is called on a valid step', async () => {
+    const flow = createTestFlow()
+
+    render(
+      <FormFlowProvider flow={flow}>
+        <TestComponent />
+      </FormFlowProvider>
+    )
+    act(() => {
+      flow.setValues({ firstName: 'Ada', lastName: 'Lovelace' })
+    })
+
+    fireEvent.click(screen.getByTestId('next-btn'))
+
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('current-step')).toHaveTextContent('contact')
+    })
+    expect(screen.getByTestId('can-next')).toHaveTextContent('no')
+    expect(screen.getByTestId('can-back')).toHaveTextContent('yes')
+  })
+
+  it('should stay on an invalid step and show its errors when next is called', async () => {
     const flow = createTestFlow()
 
     render(
@@ -114,9 +135,10 @@ describe('useFormFlow', () => {
 
     fireEvent.click(screen.getByTestId('next-btn'))
 
-    expect(screen.getByTestId('current-step')).toHaveTextContent('contact')
-    expect(screen.getByTestId('can-next')).toHaveTextContent('no')
-    expect(screen.getByTestId('can-back')).toHaveTextContent('yes')
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('errors')).toHaveTextContent('firstName')
+    })
+    expect(screen.getByTestId('current-step')).toHaveTextContent('personal')
   })
 
   it('should update state when back is called', () => {
@@ -204,6 +226,40 @@ describe('useStepFields', () => {
     expect(screen.getByTestId('personal-visited')).toHaveTextContent('yes')
     expect(screen.getByTestId('contact-fields')).toHaveTextContent('email')
     expect(screen.getByTestId('contact-current')).toHaveTextContent('no')
+  })
+
+  it('should report whether a branched step is active', () => {
+    const flow = createFormFlow({
+      schema: TestSchema,
+      steps: {
+        personal: ['firstName', 'lastName'],
+        contact: {
+          fields: ['email'],
+          when: (values) => values.firstName !== 'Solo',
+        },
+      },
+    })
+
+    function ActiveComponent() {
+      const contact = useStepFields('contact')
+      return (
+        <div data-testid="contact-active">
+          {contact.isActive ? 'yes' : 'no'}
+        </div>
+      )
+    }
+
+    render(
+      <FormFlowProvider flow={flow}>
+        <ActiveComponent />
+      </FormFlowProvider>
+    )
+    expect(screen.getByTestId('contact-active')).toHaveTextContent('yes')
+
+    act(() => {
+      flow.setValues({ firstName: 'Solo' })
+    })
+    expect(screen.getByTestId('contact-active')).toHaveTextContent('no')
   })
 })
 
@@ -458,7 +514,7 @@ describe('hook composition', () => {
     )
   }
 
-  it('should work when multiple hooks are used together', () => {
+  it('should work when multiple hooks are used together', async () => {
     const flow = createTestFlow()
 
     render(
@@ -469,10 +525,15 @@ describe('hook composition', () => {
 
     expect(screen.getByTestId('step')).toHaveTextContent('personal')
     expect(screen.getByTestId('fields')).toHaveTextContent('firstName,lastName')
+    act(() => {
+      flow.setValues({ firstName: 'Ada', lastName: 'Lovelace' })
+    })
 
     fireEvent.click(screen.getByTestId('next'))
 
-    expect(screen.getByTestId('step')).toHaveTextContent('contact')
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('step')).toHaveTextContent('contact')
+    })
     expect(screen.getByTestId('fields')).toHaveTextContent('firstName,lastName')
   })
 })

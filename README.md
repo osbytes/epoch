@@ -88,13 +88,11 @@ const flow = createFormFlow({
 })
 
 function PersonalStep() {
-  const { values, errors, setValues, next, validateCurrentStep } =
-    useFormFlow<LeadData>()
+  const { values, errors, setValues, next } = useFormFlow<LeadData>()
 
   function handleNext() {
-    void validateCurrentStep().then((errors) => {
-      if (errors === null) next()
-    })
+    // Validates this step and only moves on when it passes.
+    void next()
   }
 
   return (

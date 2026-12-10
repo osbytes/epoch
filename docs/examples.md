@@ -271,24 +271,24 @@ function ProgressDots() {
 
 ## Example 8: Conditional Step Skipping
 
-Skip a step based on user input.
+Skip a step based on user input with `when`. Navigation, `canSubmit` and step indicators follow it automatically, and the invite step's fields aren't submitted while it's skipped.
 
-```tsx
-function TeamStep() {
-  const { values, next, goTo } = useFormFlow()
-
-  function handleNext() {
-    if (values.teamSize === '1-5') {
-      // Skip invite step for solo/small teams
-      goTo('review')
-    } else {
-      next()
-    }
-  }
-
-  return <button onClick={handleNext}>Next</button>
-}
+```typescript
+const flow = createFormFlow({
+  schema: OnboardingSchema, // teammateEmails must be optional
+  steps: {
+    team: ['teamSize', 'useCase'],
+    invite: {
+      fields: ['teammateEmails'],
+      // Skip the invite step for solo and small teams
+      when: (values) => values.teamSize !== '1-5',
+    },
+    review: [],
+  },
+})
 ```
+
+Components don't need any branching logic: `next()` from the team step goes to `invite` or `review` depending on the answer.
 
 ---
 
@@ -298,23 +298,19 @@ Clear everything and start over after submission.
 
 ```tsx
 function SuccessScreen() {
-  const { data } = useFormFlow()
-
-  function handleReset() {
-    window.location.reload()
-  }
+  const { data, reset } = useFormFlow()
 
   return (
     <div>
       <h2>Success!</h2>
       <pre>{JSON.stringify(data, null, 2)}</pre>
-      <button onClick={handleReset}>Start New Form</button>
+      <button onClick={reset}>Start New Form</button>
     </div>
   )
 }
 ```
 
-**Note:** Full programmatic reset will be added in a future version. For now, `window.location.reload()` clears both React state and localStorage drafts.
+`reset()` clears values, errors, progress and the saved draft.
 
 ---
 

@@ -141,14 +141,12 @@ import { useFormFlow } from '@epochflow/react'
 import type { OnboardingData } from './schema'
 
 export function WorkspaceStep() {
-  const { values, errors, setValues, validateCurrentStep, next } =
+  const { values, errors, setValues, next } =
     useFormFlow<OnboardingData>()
 
   async function handleNext() {
-    const stepErrors = await validateCurrentStep()
-    if (stepErrors === null) {
-      next()
-    }
+    // Validates this step first; stays put and fills `errors` if it fails.
+    await next()
   }
 
   return (
@@ -181,7 +179,7 @@ export function WorkspaceStep() {
 
 **Important patterns:**
 
-1. **Always call `validateCurrentStep()` before `next()`** — this runs your schema and reports errors only for the current step's fields. It's async, so `await` it.
+1. **`next()` validates for you** — it runs your schema, reports errors only for the current step's fields, and only moves on when they pass. It's async, so `await` it if you need the result.
 2. **Pass partial objects to `setValues`** — it merges with existing state rather than replacing.
 3. **Type `useFormFlow<OnboardingData>()`** — this gives you typed `values` and errors.
 
@@ -290,7 +288,7 @@ export function ReviewStep() {
 ## Next Steps
 
 - **Add more steps** — just add keys to the `steps` config and new components.
-- **Skip steps conditionally** — use `goTo('stepName')` for non-linear navigation.
+- **Skip steps conditionally** — give a step a `when` condition (see `StepDefinition` in the API reference).
 - **Style the step indicator** — see `useStepFields()` in the API reference.
 - **Read the architecture guide** — understand how the vanilla store and state machine work.
 
@@ -300,7 +298,6 @@ export function ReviewStep() {
 
 | Problem | Cause | Fix |
 |---------|-------|-----|
-| "Validation not working" | Forgetting to call `validateCurrentStep()` before `next()` | Add the validation call |
 | "Values reset on refresh" | Not configuring `persist` | Add `persist: { key: '...' }` to `createFormFlow` |
 | "Type errors on `values`" | Missing generic on `useFormFlow` | Use `useFormFlow<YourDataType>()` |
 | "Submit button does nothing" | No `mutation` configured | Pass a `mutation` function to `createFormFlow` |

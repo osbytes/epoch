@@ -1,5 +1,11 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import type { FieldErrors, FieldKey, FlowState } from '@epochflow/core'
+import type {
+  FieldErrors,
+  FieldKey,
+  FlowState,
+  GoToOptions,
+  NavigationResult,
+} from '@epochflow/core'
 import { useFormFlowContext } from './FormFlowProvider'
 
 /**
@@ -8,17 +14,20 @@ import { useFormFlowContext } from './FormFlowProvider'
  * @typeParam TValues - The form values type.
  */
 export interface UseFormFlowReturn<TValues> extends FlowState<TValues> {
-  /** Advances to the next step. */
-  next: () => string | null
-  /** Goes back to the previous step. */
+  /** Validates the current step, then moves to the next active step. */
+  next: () => Promise<NavigationResult<TValues>>
+  /** Goes back to the previous active step. */
   back: () => string | null
-  /** Jumps directly to a named step. */
-  goTo: (stepName: string) => string | null
-  /** Whether the user can advance to the next step. */
+  /** Jumps to a step, validating the steps before it when jumping forward. */
+  goTo: (
+    stepName: string,
+    options?: GoToOptions
+  ) => Promise<NavigationResult<TValues>>
+  /** Whether there is an active step after the current one. */
   canNext: boolean
-  /** Whether the user can go back to the previous step. */
+  /** Whether there is an active step before the current one. */
   canBack: boolean
-  /** Whether the user is on the final step and can submit. */
+  /** Whether the user is on the last active step and can submit. */
   canSubmit: boolean
   /** Merges new values into the existing form state. */
   setValues: (values: Partial<TValues>) => void
@@ -59,7 +68,10 @@ export function useFormFlow<
 
   const next = useCallback(() => flow.next(), [flow])
   const back = useCallback(() => flow.back(), [flow])
-  const goTo = useCallback((stepName: string) => flow.goTo(stepName), [flow])
+  const goTo = useCallback(
+    (stepName: string, options?: GoToOptions) => flow.goTo(stepName, options),
+    [flow]
+  )
   const setValues = useCallback(
     (values: Partial<TValues>) => flow.setValues(values),
     [flow]

@@ -9,6 +9,7 @@
 - [@epochflow/core](#epochflow-core)
   - [`createFormFlow`](#createformflow)
   - [`FlowConfig`](#flowconfig)
+  - [`StepDefinition`](#stepdefinition)
   - [`FlowState`](#flowstate)
   - [`FlowStatus`](#flowstatus)
   - [`FormFlow`](#formflow)
@@ -70,7 +71,8 @@ const flow = createFormFlow({
 ```typescript
 interface FlowConfig<TValues, TOutput, TSteps, TResult> {
   schema: StandardSchemaV1<TValues, TOutput>
-  steps: TSteps // Record<string, readonly (keyof TValues & string)[]>
+  steps: TSteps // Record<string, StepConfig<TValues>>
+  validateOnNext?: boolean
   persist?: { key: string; debounceMs?: number }
   mutation?: (input: TOutput) => Promise<TResult>
 }
@@ -79,9 +81,43 @@ interface FlowConfig<TValues, TOutput, TSteps, TResult> {
 | Property | Required | Description |
 |----------|----------|-------------|
 | `schema` | ✅ | Any [Standard Schema](https://standardschema.dev): Zod 3.24+ or 4, Valibot, ArkType, ... |
-| `steps` | ✅ | Step names mapped to the fields they contain, in display order |
+| `steps` | ✅ | Step names mapped to their fields or a [`StepDefinition`](#stepdefinition), in display order |
+| `validateOnNext` | ❌ | Validate before `next()` moves on and before `goTo()` jumps forward. Default `true` |
 | `persist` | ❌ | Saves drafts to `localStorage` |
 | `mutation` | ❌ | Called with the parsed output when `submit()` passes validation |
+
+---
+
+### `StepDefinition`
+
+```typescript
+type StepConfig<TValues> = readonly (keyof TValues & string)[] | StepDefinition<TValues>
+
+interface StepDefinition<TValues> {
+  fields: readonly (keyof TValues & string)[]
+  when?: (values: Partial<TValues>) => boolean
+  validate?: (values: Partial<TValues>) =>
+    | FieldErrors<TValues> | null | undefined
+    | Promise<FieldErrors<TValues> | null | undefined>
+}
+```
+
+A step is either its list of fields or a full definition:
+
+- **`when`** makes the step conditional. Inactive steps are skipped by `next()` and `back()`, `goTo()` refuses them, and fields that only belong to inactive steps are left out of what `submit()` sends. Make those fields optional in your schema.
+- **`validate`** runs after the step's schema fields pass, so it never sees invalid input. Use it for async or server checks ("is this URL taken?"). It runs on `next()`, on `goTo()` jumps and on `validateCurrentStep()`, not on `submit()`, so keep the final check on the server.
+
+```typescript
+steps: {
+  team: ['teamSize'],
+  invite: { fields: ['emails'], when: (values) => values.teamSize !== '1-5' },
+  workspace: {
+    fields: ['slug'],
+    validate: async ({ slug }) =>
+      (await api.isSlugTaken(slug)) ? { slug: ['That URL is taken'] } : null,
+  },
+}
+```
 
 ---
 
@@ -93,6 +129,7 @@ interface FlowState<TValues, TStep extends string, TResult> {
   errors: FieldErrors<TValues>
   currentStep: TStep
   visitedSteps: TStep[]
+  activeSteps: TStep[] // steps whose `when` passes, in order
   status: FlowStatus
   isDirty: boolean
   isValidating: boolean // status === 'validating'
@@ -128,12 +165,13 @@ interface FormFlow<TValues, TOutput, TStep extends string, TResult> {
   stepNames: readonly TStep[]
   getStepFields: (stepName: TStep) => readonly (keyof TValues & string)[]
   hydrate: () => void
-  next: () => TStep | null
+  next: () => Promise<NavigationResult<TValues, TStep>>
   back: () => TStep | null
-  goTo: (stepName: TStep) => TStep | null
+  goTo: (stepName: TStep, options?: { allowSkip?: boolean }) => Promise<NavigationResult<TValues, TStep>>
   canNext: () => boolean
   canBack: () => boolean
   canSubmit: () => boolean
+  isStepActive: (stepName: TStep) => boolean
   validateCurrentStep: () => Promise<FieldErrors<TValues> | null>
   validateAll: () => Promise<FieldErrors<TValues> | null>
   setValues: (values: Partial<TValues>) => void
@@ -149,11 +187,23 @@ The instance returned by `createFormFlow`. You usually reach these through React
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `next()` | `TStep \| null` | Advances to the next step; `null` at the end |
-| `back()` | `TStep \| null` | Goes to the previous step; `null` at the start |
-| `goTo(name)` | `TStep \| null` | Jumps to a step; `null` if it doesn't exist |
-| `canNext()` / `canBack()` / `canSubmit()` | `boolean` | Whether there is a next step, a previous step, or this is the last step |
+| `next()` | `Promise<NavigationResult>` | Validates the current step, then moves to the next active step |
+| `back()` | `TStep \| null` | Goes to the previous active step; `null` at the start. Never validates |
+| `goTo(name, options?)` | `Promise<NavigationResult>` | Jumps to a step. Going back or to a visited step always works; jumping forward first validates every active step before the target, unless `allowSkip: true` |
+| `canNext()` / `canBack()` / `canSubmit()` | `boolean` | Whether there is an active step after or before the current one, or this is the last active step |
+| `isStepActive(name)` | `boolean` | Whether a step's `when` passes for the current values |
 | `getStepFields(name)` | `readonly string[]` | The fields that belong to a step |
+
+`NavigationResult` tells you what happened:
+
+```typescript
+type NavigationResult<TValues, TStep> =
+  | { ok: true; step: TStep }
+  | { ok: false; reason: 'invalid'; errors: FieldErrors<TValues> } // errors are also in state
+  | { ok: false; reason: 'end' | 'inactive' | 'unknown' }
+```
+
+With `validateOnNext: false`, `next()` and `goTo()` never validate.
 
 **Values, validation and submit:**
 
@@ -161,9 +211,9 @@ The instance returned by `createFormFlow`. You usually reach these through React
 |--------|---------|-------------|
 | `setValues(partial)` | `void` | Merges values into the form state and marks it dirty |
 | `setValue(field, value)` | `void` | Sets one field, typed by field |
-| `validateCurrentStep()` | `Promise<FieldErrors \| null>` | Validates the current step's fields and stores the errors |
-| `validateAll()` | `Promise<FieldErrors \| null>` | Validates the whole form and stores the errors |
-| `submit()` | `Promise<TResult \| null>` | Validates everything, then calls `mutation` with the parsed output; `null` if invalid or if the mutation threw (see `submitError`) |
+| `validateCurrentStep()` | `Promise<FieldErrors \| null>` | Validates the current step's fields, then its `validate`, and stores the errors |
+| `validateAll()` | `Promise<FieldErrors \| null>` | Validates the whole form (minus inactive-step fields) and stores the errors |
+| `submit()` | `Promise<TResult \| null>` | Validates everything, then calls `mutation` with the parsed output; `null` if invalid or if the mutation threw (see `submitError`). Fields that only belong to inactive steps are left out |
 | `hydrate()` | `void` | Loads the saved draft, keeping only fields the flow knows; runs once |
 | `reset()` | `void` | Clears values, errors, progress and the saved draft |
 
@@ -266,12 +316,12 @@ interface ValidationAdapter<TValues, TOutput> {
 ### Navigation helpers
 
 ```typescript
-function getNextStep<TStep extends string>(steps: readonly TStep[], currentStep: TStep): TStep | null
-function getPreviousStep<TStep extends string>(steps: readonly TStep[], currentStep: TStep): TStep | null
-function isLastStep<TStep extends string>(steps: readonly TStep[], currentStep: TStep): boolean
+function getNextStep<TStep extends string>(steps: readonly TStep[], currentStep: TStep, isActive?: (step: TStep) => boolean): TStep | null
+function getPreviousStep<TStep extends string>(steps: readonly TStep[], currentStep: TStep, isActive?: (step: TStep) => boolean): TStep | null
+function isLastStep<TStep extends string>(steps: readonly TStep[], currentStep: TStep, isActive?: (step: TStep) => boolean): boolean
 ```
 
-Pure functions over the step list. The current step lives in the flow's store; these only answer where you can go from it. Exposed for framework adapters.
+Pure functions over the step list. `isActive` (default: every step) lets them skip inactive steps. The current step lives in the flow's store; these only answer where you can go from it. Exposed for framework adapters.
 
 ---
 
@@ -311,9 +361,9 @@ Primary hook for consuming form state and actions. Returns everything in [`FlowS
 
 ```typescript
 interface UseFormFlowReturn<TValues> extends FlowState<TValues> {
-  next: () => string | null
+  next: () => Promise<NavigationResult<TValues>>
   back: () => string | null
-  goTo: (stepName: string) => string | null
+  goTo: (stepName: string, options?: { allowSkip?: boolean }) => Promise<NavigationResult<TValues>>
   canNext: boolean
   canBack: boolean
   canSubmit: boolean
@@ -360,6 +410,7 @@ interface UseStepFieldsReturn {
   fields: string[]
   isCurrent: boolean
   isVisited: boolean
+  isActive: boolean // the step's `when` passes
 }
 ```
 

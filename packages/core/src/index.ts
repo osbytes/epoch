@@ -4,9 +4,15 @@ export type {
   FlowConfig,
   FlowState,
   FlowStatus,
+  GoToOptions,
+  NavigationFailure,
+  NavigationResult,
   SchemaOutput,
   SchemaValues,
+  StepConfig,
+  StepDefinition,
   StepsConfig,
+  StepValidator,
 } from './types'
 export { FORM_ERROR_KEY } from './types'
 export { createFormFlow } from './createFormFlow'

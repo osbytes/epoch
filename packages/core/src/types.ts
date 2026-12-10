@@ -57,6 +57,8 @@ export interface FlowState<
   currentStep: TStep
   /** Steps the user has already visited. */
   visitedSteps: TStep[]
+  /** Steps whose `when` condition currently passes, in order. */
+  activeSteps: TStep[]
   /** What the flow is doing right now. */
   status: FlowStatus
   /** Whether any field has been modified since initialization. */
@@ -71,8 +73,70 @@ export interface FlowState<
   data: TResult | null
 }
 
-/** Step names mapped to the fields each step contains. */
-export type StepsConfig<TValues> = Record<string, readonly FieldKey<TValues>[]>
+/**
+ * Extra check for a step, run after its schema fields pass. Useful for
+ * async or server-side checks such as "is this URL slug taken?".
+ *
+ * Return errors keyed by field, or `null`/`undefined` when the step is valid.
+ */
+export type StepValidator<TValues> = (
+  values: Partial<TValues>
+) =>
+  | FieldErrors<TValues>
+  | null
+  | undefined
+  | Promise<FieldErrors<TValues> | null | undefined>
+
+/** Full form of a step definition. */
+export interface StepDefinition<TValues> {
+  /** Fields that belong to this step. */
+  fields: readonly FieldKey<TValues>[]
+  /**
+   * Whether the step is part of the flow for the current values. Inactive
+   * steps are skipped by `next`/`back`, can't be jumped to, and their fields
+   * are left out of the submitted values. Defaults to always active.
+   */
+  when?: (values: Partial<TValues>) => boolean
+  /** Extra validation that runs after the step's schema fields pass. */
+  validate?: StepValidator<TValues>
+}
+
+/** A step: either its list of fields, or a full {@link StepDefinition}. */
+export type StepConfig<TValues> =
+  | readonly FieldKey<TValues>[]
+  | StepDefinition<TValues>
+
+/** Step names mapped to their configuration, in display order. */
+export type StepsConfig<TValues> = Record<string, StepConfig<TValues>>
+
+/** Why a navigation call did not move. */
+export type NavigationFailure =
+  /** There is no active step in that direction. */
+  | 'end'
+  /** The target step is not active for the current values. */
+  | 'inactive'
+  /** The target step does not exist. */
+  | 'unknown'
+
+/**
+ * Outcome of `next()` or `goTo()`.
+ *
+ * @typeParam TValues - The form values type.
+ * @typeParam TStep - Union of step names.
+ */
+export type NavigationResult<TValues, TStep extends string = string> =
+  | { ok: true; step: TStep }
+  | { ok: false; reason: 'invalid'; errors: FieldErrors<TValues> }
+  | { ok: false; reason: NavigationFailure }
+
+/** Options for `goTo()`. */
+export interface GoToOptions {
+  /**
+   * Jump forward without validating the steps in between.
+   * Defaults to `false`.
+   */
+  allowSkip?: boolean
+}
 
 /**
  * Configuration object used to create a form flow.
@@ -90,8 +154,16 @@ export interface FlowConfig<
 > {
   /** Any Standard Schema (Zod 3.24+, Zod 4, Valibot, ArkType, ...). */
   schema: StandardSchemaV1<TValues, TOutput>
-  /** Step names mapped to the fields they contain, in display order. */
+  /**
+   * Step names mapped to their fields (or a {@link StepDefinition} with
+   * `fields`, `when` and `validate`), in display order.
+   */
   steps: TSteps
+  /**
+   * Validate the current step before `next()` moves on, and the steps in
+   * between before `goTo()` jumps forward. Defaults to `true`.
+   */
+  validateOnNext?: boolean
   /** Optional persistence config for auto-saving draft values to localStorage. */
   persist?: {
     /** localStorage key used to store the draft. */

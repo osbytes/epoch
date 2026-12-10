@@ -4,6 +4,9 @@ import type {
   FlowConfig,
   FlowState,
   FlowStatus,
+  GoToOptions,
+  NavigationResult,
+  StepDefinition,
   StepsConfig,
 } from './types'
 import type { ValidationAdapter } from './validation/standardSchemaAdapter'
@@ -15,6 +18,7 @@ import {
   getPreviousStep,
   isLastStep,
 } from './navigation/stateMachine'
+import { isStepActive, mergeErrors, toStepDefinition } from './navigation/steps'
 import { standardSchemaAdapter } from './validation/standardSchemaAdapter'
 import { createPersistEngine } from './store/persist'
 
@@ -47,21 +51,33 @@ export interface FormFlow<
    * provider does this in an effect). Runs once; later calls do nothing.
    */
   hydrate: () => void
-  /** Advances to the next step. Returns the new step name, or `null` if at the end. */
-  next: () => TStep | null
-  /** Goes back to the previous step. Returns the new step name, or `null` if at the start. */
+  /**
+   * Validates the current step (unless `validateOnNext` is `false`), then
+   * moves to the next active step.
+   */
+  next: () => Promise<NavigationResult<TValues, TStep>>
+  /** Goes back to the previous active step. Returns it, or `null` at the start. Never validates. */
   back: () => TStep | null
-  /** Jumps directly to a named step. Returns the step name, or `null` if not found. */
-  goTo: (stepName: TStep) => TStep | null
-  /** Whether the current step is not the last one. */
+  /**
+   * Jumps to a step. Going back, or to a visited step, always works. Jumping
+   * forward to an unvisited step first validates every active step before it,
+   * unless `allowSkip` is set or `validateOnNext` is `false`.
+   */
+  goTo: (
+    stepName: TStep,
+    options?: GoToOptions
+  ) => Promise<NavigationResult<TValues, TStep>>
+  /** Whether there is an active step after the current one. */
   canNext: () => boolean
-  /** Whether the current step is not the first one. */
+  /** Whether there is an active step before the current one. */
   canBack: () => boolean
-  /** Whether the user is on the final step (eligible to submit). */
+  /** Whether the current step is the last active step (eligible to submit). */
   canSubmit: () => boolean
-  /** Validates fields for the current step only. */
+  /** Whether a step is active for the current values. */
+  isStepActive: (stepName: TStep) => boolean
+  /** Validates the current step: its schema fields, then its `validate`. */
   validateCurrentStep: () => Promise<FieldErrors<TValues> | null>
-  /** Validates the entire form against the schema. */
+  /** Validates the whole form (fields of inactive steps are left out). */
   validateAll: () => Promise<FieldErrors<TValues> | null>
   /** Merges new values into the existing form state. */
   setValues: (values: Partial<TValues>) => void
@@ -70,7 +86,10 @@ export interface FormFlow<
     field: TField,
     value: TValues[TField]
   ) => void
-  /** Validates all fields and calls the configured mutation if valid. */
+  /**
+   * Validates the whole form and calls the configured mutation with the
+   * parsed output. Fields that only belong to inactive steps are left out.
+   */
   submit: () => Promise<TResult | null>
   /** Clears values, errors, progress and the saved draft. */
   reset: () => void
@@ -129,27 +148,59 @@ export function createFormFlow<
     throw new Error('createFormFlow needs at least one step.')
   }
 
-  const knownFields = new Set<string>(
-    stepNames.flatMap((stepName) => config.steps[stepName])
+  const definitions = new Map<TStep, StepDefinition<TValues>>(
+    stepNames.map((stepName) => [
+      stepName,
+      toStepDefinition(config.steps[stepName]),
+    ])
   )
+  const validateOnNext = config.validateOnNext ?? true
+
+  function definitionOf(stepName: TStep): StepDefinition<TValues> {
+    return definitions.get(stepName) ?? { fields: [] }
+  }
+
+  function fieldsOf(stepNamesToRead: readonly TStep[]): FieldKey<TValues>[] {
+    return stepNamesToRead.flatMap((stepName) => definitionOf(stepName).fields)
+  }
+
+  const knownFields = new Set<string>(fieldsOf(stepNames))
 
   function isKnownValues(value: unknown): value is Partial<TValues> {
     return isRecord(value)
   }
 
-  function pickKnownFields(saved: Record<string, unknown>): Partial<TValues> {
+  function pickFields(
+    values: Partial<TValues>,
+    keep: (field: string) => boolean
+  ): Partial<TValues> {
     const picked = Object.fromEntries(
-      Object.entries(saved).filter(([field]) => knownFields.has(field))
+      Object.entries(values).filter(([field]) => keep(field))
     )
     return isKnownValues(picked) ? picked : {}
   }
 
+  function computeActiveSteps(values: Partial<TValues>): TStep[] {
+    return stepNames.filter((stepName) =>
+      isStepActive(definitionOf(stepName), values)
+    )
+  }
+
+  function valuesPatch(
+    values: Partial<TValues>
+  ): Pick<FlowState<TValues, TStep, TResult>, 'values' | 'activeSteps'> {
+    return { values, activeSteps: computeActiveSteps(values) }
+  }
+
   function createInitialState(): FlowState<TValues, TStep, TResult> {
+    const activeSteps = computeActiveSteps({})
+    const startStep = activeSteps[0] ?? firstStep
     return {
       values: {},
       errors: {},
-      currentStep: firstStep,
-      visitedSteps: [firstStep],
+      currentStep: startStep,
+      visitedSteps: [startStep],
+      activeSteps,
       ...statusPatch('idle'),
       isDirty: false,
       submitError: null,
@@ -169,13 +220,28 @@ export function createFormFlow<
     if (hydrated || persistEngine === null) return
     hydrated = true
     const saved = persistEngine.load()
-    if (isRecord(saved)) {
-      store.setState({ values: pickKnownFields(saved) })
+    if (isKnownValues(saved)) {
+      store.setState(
+        valuesPatch(pickFields(saved, (field) => knownFields.has(field)))
+      )
     }
   }
 
-  function moveTo(stepName: TStep | null): TStep | null {
-    if (stepName === null) return null
+  function isActive(stepName: TStep): boolean {
+    return store.getState().activeSteps.includes(stepName)
+  }
+
+  /** Values without fields that only belong to inactive steps. */
+  function activeValues(): Partial<TValues> {
+    const { values, activeSteps } = store.getState()
+    const activeFields = new Set<string>(fieldsOf(activeSteps))
+    return pickFields(
+      values,
+      (field) => activeFields.has(field) || !knownFields.has(field)
+    )
+  }
+
+  function moveTo(stepName: TStep): TStep {
     const { visitedSteps } = store.getState()
     store.setState({
       currentStep: stepName,
@@ -186,28 +252,113 @@ export function createFormFlow<
     return stepName
   }
 
-  async function validateCurrentStep(): Promise<FieldErrors<TValues> | null> {
-    const { currentStep, values } = store.getState()
-    store.setState(statusPatch('validating'))
-    const errors = await validator.validateFields(
-      config.steps[currentStep],
-      values
+  async function runStepValidators(
+    stepNamesToCheck: readonly TStep[],
+    values: Partial<TValues>
+  ): Promise<FieldErrors<TValues> | null> {
+    const results = await Promise.all(
+      stepNamesToCheck.map((stepName) =>
+        definitionOf(stepName).validate?.(values)
+      )
     )
-    store.setState({ ...statusPatch('idle'), errors: errors ?? {} })
-    return errors
+    return mergeErrors(...results)
+  }
+
+  /**
+   * Validates the schema fields of the given steps, then (only if those pass)
+   * each step's own `validate`, so server checks never see invalid input.
+   */
+  async function validateSteps(
+    stepNamesToCheck: readonly TStep[]
+  ): Promise<FieldErrors<TValues> | null> {
+    const values = store.getState().values
+    store.setState(statusPatch('validating'))
+    try {
+      const fieldErrors = await validator.validateFields(
+        fieldsOf(stepNamesToCheck),
+        values
+      )
+      const errors =
+        fieldErrors ?? (await runStepValidators(stepNamesToCheck, values))
+      store.setState({ ...statusPatch('idle'), errors: errors ?? {} })
+      return errors
+    } catch (error: unknown) {
+      store.setState(statusPatch('idle'))
+      throw error
+    }
+  }
+
+  function validateCurrentStep(): Promise<FieldErrors<TValues> | null> {
+    return validateSteps([store.getState().currentStep])
   }
 
   async function validateAll(): Promise<FieldErrors<TValues> | null> {
     store.setState(statusPatch('validating'))
-    const result = await validator.validateAll(store.getState().values)
+    const result = await validator.validateAll(activeValues())
     const errors = result.success ? null : result.errors
     store.setState({ ...statusPatch('idle'), errors: errors ?? {} })
     return errors
   }
 
+  async function next(): Promise<NavigationResult<TValues, TStep>> {
+    const { currentStep } = store.getState()
+    const target = getNextStep(stepNames, currentStep, isActive)
+    if (target === null) return { ok: false, reason: 'end' }
+
+    if (validateOnNext) {
+      const errors = await validateSteps([currentStep])
+      if (errors !== null) return { ok: false, reason: 'invalid', errors }
+    }
+
+    return { ok: true, step: moveTo(target) }
+  }
+
+  function back(): TStep | null {
+    const target = getPreviousStep(
+      stepNames,
+      store.getState().currentStep,
+      isActive
+    )
+    return target === null ? null : moveTo(target)
+  }
+
+  function needsValidationBefore(
+    stepName: TStep,
+    options: GoToOptions
+  ): boolean {
+    const { currentStep, visitedSteps } = store.getState()
+    const isForward =
+      stepNames.indexOf(stepName) > stepNames.indexOf(currentStep)
+    return (
+      validateOnNext &&
+      options.allowSkip !== true &&
+      isForward &&
+      !visitedSteps.includes(stepName)
+    )
+  }
+
+  async function goTo(
+    stepName: TStep,
+    options: GoToOptions = {}
+  ): Promise<NavigationResult<TValues, TStep>> {
+    if (!stepNames.includes(stepName)) return { ok: false, reason: 'unknown' }
+    if (!isActive(stepName)) return { ok: false, reason: 'inactive' }
+
+    if (needsValidationBefore(stepName, options)) {
+      const targetIndex = stepNames.indexOf(stepName)
+      const stepsBefore = store
+        .getState()
+        .activeSteps.filter((step) => stepNames.indexOf(step) < targetIndex)
+      const errors = await validateSteps(stepsBefore)
+      if (errors !== null) return { ok: false, reason: 'invalid', errors }
+    }
+
+    return { ok: true, step: moveTo(stepName) }
+  }
+
   function setValues(values: Partial<TValues>): void {
     store.setState({
-      values: { ...store.getState().values, ...values },
+      ...valuesPatch({ ...store.getState().values, ...values }),
       isDirty: true,
     })
   }
@@ -218,7 +369,7 @@ export function createFormFlow<
   ): void {
     const nextValues: Partial<TValues> = { ...store.getState().values }
     nextValues[field] = value
-    store.setState({ values: nextValues, isDirty: true })
+    store.setState({ ...valuesPatch(nextValues), isDirty: true })
   }
 
   async function submit(): Promise<TResult | null> {
@@ -230,7 +381,7 @@ export function createFormFlow<
     }
 
     store.setState(statusPatch('validating'))
-    const result = await validator.validateAll(store.getState().values)
+    const result = await validator.validateAll(activeValues())
     if (!result.success) {
       store.setState({ ...statusPatch('idle'), errors: result.errors })
       return null
@@ -267,14 +418,15 @@ export function createFormFlow<
     validator,
     persistEngine,
     stepNames,
-    getStepFields: (stepName) => config.steps[stepName] ?? [],
+    getStepFields: (stepName) => definitionOf(stepName).fields,
     hydrate,
-    next: () => moveTo(getNextStep(stepNames, currentStep())),
-    back: () => moveTo(getPreviousStep(stepNames, currentStep())),
-    goTo: (stepName) => moveTo(stepNames.includes(stepName) ? stepName : null),
-    canNext: () => getNextStep(stepNames, currentStep()) !== null,
-    canBack: () => getPreviousStep(stepNames, currentStep()) !== null,
-    canSubmit: () => isLastStep(stepNames, currentStep()),
+    next,
+    back,
+    goTo,
+    canNext: () => getNextStep(stepNames, currentStep(), isActive) !== null,
+    canBack: () => getPreviousStep(stepNames, currentStep(), isActive) !== null,
+    canSubmit: () => isLastStep(stepNames, currentStep(), isActive),
+    isStepActive: isActive,
     validateCurrentStep,
     validateAll,
     setValues,

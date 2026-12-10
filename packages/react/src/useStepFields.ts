@@ -7,10 +7,12 @@ import { useFormFlowContext } from './FormFlowProvider'
 export interface UseStepFieldsReturn {
   /** Field names assigned to this step. */
   fields: string[]
-  /** Whether this step is currently active. */
+  /** Whether this is the current step. */
   isCurrent: boolean
   /** Whether the user has already visited this step. */
   isVisited: boolean
+  /** Whether the step's `when` condition passes for the current values. */
+  isActive: boolean
 }
 
 /**
@@ -19,7 +21,7 @@ export interface UseStepFieldsReturn {
  * Useful for building step indicators or conditional UI.
  *
  * @param stepName - The name of the step to inspect.
- * @returns Field list, current status, and visited status for the step.
+ * @returns Field list and current, visited and active status for the step.
  */
 export function useStepFields(stepName: string): UseStepFieldsReturn {
   const flow = useFormFlowContext()
@@ -38,5 +40,6 @@ export function useStepFields(stepName: string): UseStepFieldsReturn {
     fields,
     isCurrent: state.currentStep === stepName,
     isVisited: state.visitedSteps.includes(stepName),
+    isActive: state.activeSteps.includes(stepName),
   }
 }
