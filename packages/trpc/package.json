@@ -1,6 +1,6 @@
 {
   "name": "@epochflow/trpc",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Epoch Flow — server-side drafts over tRPC: resume multi-step forms on any device",
   "type": "module",
   "main": "./dist/index.cjs",
