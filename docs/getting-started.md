@@ -20,10 +20,10 @@ pnpm add @epochflow/react zod react react-dom
 
 `@epochflow/core` is included automatically as a dependency.
 
-If you plan to submit data via tRPC, also install your tRPC client packages:
+To keep drafts on your server with tRPC v11, also install `@epochflow/trpc` (see [Server Drafts](./server-drafts.md)):
 
 ```bash
-npm install @trpc/client @trpc/server
+pnpm add @epochflow/trpc @trpc/server @trpc/client
 ```
 
 ### Compatibility
@@ -32,7 +32,7 @@ npm install @trpc/client @trpc/server
 |---------|--------------------|
 | React | `^18.0.0 \| ^19.0.0` |
 | Validator | Any [Standard Schema](https://standardschema.dev): Zod `^3.24` or `^4`, Valibot, ArkType |
-| tRPC | `^10.0.0 \| ^11.0.0` (optional) |
+| tRPC | `submitTo`: any version; `@epochflow/trpc`: `^11.0.0` (optional) |
 
 > **React Server Components (RSC):** Epoch Flow is currently client-only. Use it inside `"use client"` boundaries in Next.js App Router.
 

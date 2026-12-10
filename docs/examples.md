@@ -71,7 +71,7 @@ const checkoutFlow = createFormFlow({
     payment: ['cardNumber', 'expiryDate', 'cvv'],
     review: [],
   },
-  mutation: trpc.checkout.create,
+  submitTo: trpc.checkout.create,
 })
 ```
 
@@ -211,11 +211,13 @@ function ReviewStep() {
 
 ## Example 6: tRPC Integration
 
-Epoch Flow works seamlessly with tRPC mutations.
+Pass a tRPC mutation as `submitTo`, and keep drafts on your server with `@epochflow/trpc` (see [Server Drafts](./server-drafts.md)).
 
 ```typescript
+import { z } from 'zod'
 import { createFormFlow } from '@epochflow/core'
-import { trpc } from './trpc-client'
+import { trpcDraftStorage } from '@epochflow/trpc'
+import { trpc } from './trpc-client' // createTRPCClient<AppRouter>(...)
 
 const LeadSchema = z.object({
   firstName: z.string().min(1),
@@ -228,11 +230,14 @@ const flow = createFormFlow({
   steps: {
     personal: ['firstName', 'lastName', 'email'],
   },
-  mutation: trpc.leads.create,
+  drafts: { storage: trpcDraftStorage(trpc.drafts, { flowId: 'lead' }) },
+  submitTo: trpc.leads.create,
 })
+
+const lead = await flow.submit() // typed as the procedure's output, or null
 ```
 
-The mutation receives **fully typed** `LeadSchema` input automatically.
+If `trpc.leads.create`'s input doesn't accept `LeadSchema`'s output, `createFormFlow` fails to type-check.
 
 ---
 

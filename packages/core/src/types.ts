@@ -4,6 +4,7 @@ import type {
   StandardSchemaV1,
 } from './validation/standardSchema'
 import type { DraftSnapshot, DraftsConfig, DraftStatus } from './drafts/types'
+import type { SubmitTarget } from './submit'
 
 /** String keys of a form's values. */
 export type FieldKey<TValues> = Extract<keyof TValues, string>
@@ -178,7 +179,14 @@ export interface FlowConfig<
    * `{ storage: localStorageDraft({ key: 'onboarding' }) }`.
    */
   drafts?: DraftsConfig
-  /** Optional async handler called with the parsed values on submit. */
+  /**
+   * Where `submit()` sends the parsed values: a tRPC mutation such as
+   * `trpc.workspace.create`, or a React Query `useMutation()` result. Its
+   * input type must accept the schema's output, and `data` takes its
+   * result type. Set this or `mutation`, not both.
+   */
+  submitTo?: SubmitTarget<TOutput, TResult>
+  /** Async function called with the parsed values on submit. */
   mutation?: (input: TOutput) => Promise<TResult>
 }
 

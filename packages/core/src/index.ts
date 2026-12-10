@@ -34,6 +34,13 @@ export type { LocalStorageDraftOptions } from './drafts/localStorageDraft'
 export { memoryDraft } from './drafts/memoryDraft'
 export type { MemoryDraftStorage } from './drafts/memoryDraft'
 export { parseDraftSnapshot } from './drafts/snapshot'
+export { resolveSubmitHandler } from './submit'
+export type {
+  MutateAsyncTarget,
+  MutateTarget,
+  SubmitConfig,
+  SubmitTarget,
+} from './submit'
 export {
   formatIssues,
   standardSchemaAdapter,

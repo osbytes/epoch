@@ -22,6 +22,7 @@ import {
 import { isStepActive, mergeErrors, toStepDefinition } from './navigation/steps'
 import { standardSchemaAdapter } from './validation/standardSchemaAdapter'
 import { createDraftController } from './drafts/createDraftController'
+import { resolveSubmitHandler } from './submit'
 
 /**
  * The form flow instance returned by {@link createFormFlow}.
@@ -138,10 +139,10 @@ function statusPatch(
  * @typeParam TValues - Inferred from the schema's input type.
  * @typeParam TOutput - Inferred from the schema's output type.
  * @typeParam TSteps - Inferred from `steps`; its keys become the step-name union.
- * @typeParam TResult - Inferred from what `mutation` resolves with.
- * @param config - Flow configuration including schema, steps, persistence, and mutation.
+ * @typeParam TResult - Inferred from what `submitTo` or `mutation` resolves with.
+ * @param config - Flow configuration including schema, steps, drafts and submit target.
  * @returns A `FormFlow` instance with navigation, validation, and reactive state.
- * @throws If `steps` is empty.
+ * @throws If `steps` is empty, or both `submitTo` and `mutation` are set.
  */
 export function createFormFlow<
   TValues,
@@ -172,6 +173,7 @@ export function createFormFlow<
     ])
   )
   const validateOnNext = config.validateOnNext ?? true
+  const submitHandler = resolveSubmitHandler(config)
 
   function definitionOf(stepName: TStep): StepDefinition<TValues> {
     return definitions.get(stepName) ?? { fields: [] }
@@ -435,10 +437,9 @@ export function createFormFlow<
   }
 
   async function submit(): Promise<TResult | null> {
-    const { mutation } = config
-    if (mutation === undefined) {
+    if (submitHandler === null) {
       throw new Error(
-        'No mutation configured. Provide a mutation in createFormFlow config.'
+        'Nothing to submit to. Set submitTo or mutation in createFormFlow.'
       )
     }
 
@@ -455,7 +456,7 @@ export function createFormFlow<
       submitError: null,
     })
     try {
-      const data = await mutation(result.data)
+      const data = await submitHandler(result.data)
       store.setState({ ...statusPatch('success'), data, isDirty: false })
       await drafts?.clear()
       return data

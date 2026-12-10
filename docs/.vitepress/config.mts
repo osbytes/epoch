@@ -23,6 +23,7 @@ export default defineConfig({
           items: [
             { text: 'Introduction', link: '/' },
             { text: 'Installation', link: '/getting-started' },
+            { text: 'Server Drafts with tRPC', link: '/server-drafts' },
           ],
         },
         {

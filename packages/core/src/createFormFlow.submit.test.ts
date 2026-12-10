@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import {
+  describe,
+  it,
+  expect,
+  expectTypeOf,
+  vi,
+  beforeEach,
+  afterEach,
+} from 'vitest'
 import { z } from 'zod'
 import { createFormFlow } from './createFormFlow'
 import { memoryDraft } from './drafts/memoryDraft'
@@ -114,10 +122,72 @@ describe('createFormFlow submit', () => {
     expect(flow.store.getState().isSubmitting).toBe(false)
   })
 
-  it('should throw when no mutation is configured', async () => {
+  it('should throw when nothing to submit to is configured', async () => {
     await expect(createTestFlow().submit()).rejects.toThrow(
-      'No mutation configured'
+      'Nothing to submit to'
     )
+  })
+
+  describe('submitTo', () => {
+    it('should call mutate and type data from its result', async () => {
+      const procedure = {
+        mutate: vi.fn(async (input: TestData) => ({
+          id: 7,
+          email: input.email,
+        })),
+      }
+      const flow = createFormFlow({
+        schema: TestSchema,
+        steps: { personal: ['firstName', 'lastName'], contact: ['email'] },
+        submitTo: procedure,
+      })
+      flow.setValues(validValues)
+
+      const data = await flow.submit()
+
+      expect(procedure.mutate).toHaveBeenCalledWith(validValues)
+      expect(data).toEqual({ id: 7, email: 'john@example.com' })
+      expectTypeOf(flow.store.getState().data).toEqualTypeOf<{
+        id: number
+        email: string
+      } | null>()
+    })
+
+    it('should prefer mutateAsync on a React Query mutation result', async () => {
+      const mutation = {
+        mutate: vi.fn(),
+        mutateAsync: vi.fn(async () => 'created'),
+      }
+      const flow = createFormFlow({
+        schema: TestSchema,
+        steps: { personal: ['firstName', 'lastName'], contact: ['email'] },
+        submitTo: mutation,
+      })
+      flow.setValues(validValues)
+
+      await expect(flow.submit()).resolves.toBe('created')
+      expect(mutation.mutate).not.toHaveBeenCalled()
+    })
+
+    it('should reject a procedure whose input does not fit the schema output', () => {
+      const procedure = { mutate: async (input: { id: number }) => input.id }
+      expectTypeOf(procedure).not.toMatchTypeOf<
+        Parameters<
+          typeof createFormFlow<TestData, TestData, { all: ['email'] }, number>
+        >[0]['submitTo']
+      >()
+    })
+
+    it('should refuse both submitTo and mutation', () => {
+      expect(() =>
+        createFormFlow({
+          schema: TestSchema,
+          steps: { contact: ['email'] },
+          submitTo: { mutate: async () => 1 },
+          mutation: async () => 1,
+        })
+      ).toThrow('not both')
+    })
   })
 
   it('should clear the saved draft after a successful submit', async () => {

@@ -27,6 +27,11 @@
   - [`useFormFlowContext`](#useformflowcontext)
   - [`useStepFields`](#usestepfields)
   - [`usePersistedDraft`](#usepersisteddraft)
+- [@epochflow/trpc](#epochflow-trpc)
+  - [`createDraftRouter`](#createdraftrouter)
+  - [`DraftStore`](#draftstore)
+  - [`trpcDraftStorage`](#trpcdraftstorage)
+  - [`memoryDraftStore`](#memorydraftstore)
 
 ---
 
@@ -75,6 +80,7 @@ interface FlowConfig<TValues, TOutput, TSteps, TResult> {
   steps: TSteps // Record<string, StepConfig<TValues>>
   validateOnNext?: boolean
   drafts?: DraftsConfig
+  submitTo?: SubmitTarget<TOutput, TResult> // { mutate } or { mutateAsync }
   mutation?: (input: TOutput) => Promise<TResult>
 }
 ```
@@ -85,7 +91,10 @@ interface FlowConfig<TValues, TOutput, TSteps, TResult> {
 | `steps` | ✅ | Step names mapped to their fields or a [`StepDefinition`](#stepdefinition), in display order |
 | `validateOnNext` | ❌ | Validate before `next()` moves on and before `goTo()` jumps forward. Default `true` |
 | `drafts` | ❌ | Saves progress (values and step) as a draft; see [`DraftsConfig`](#draftsconfig) |
-| `mutation` | ❌ | Called with the parsed output when `submit()` passes validation |
+| `submitTo` | ❌ | A tRPC mutation (`trpc.workspace.create`) or React Query `useMutation()` result. Its input must accept the schema output; `data` gets its result type |
+| `mutation` | ❌ | Async function called with the parsed output when `submit()` passes validation |
+
+Set `submitTo` or `mutation`, not both (`createFormFlow` throws). `submitTo` is matched by shape, so core doesn't depend on tRPC: an object with `mutate(input)` or `mutateAsync(input)` returning a promise works. When the target owns `mutateAsync` (a React Query result), that is called; otherwise `mutate`.
 
 ---
 
@@ -517,6 +526,81 @@ function DraftBanner() {
   )
 }
 ```
+
+---
+
+## `@epochflow/trpc` {#epochflow-trpc}
+
+Server-side drafts over tRPC v11. See the [Server Drafts guide](./server-drafts.md).
+
+### `createDraftRouter`
+
+```typescript
+function createDraftRouter(options: {
+  procedure: BaseProcedure // e.g. protectedProcedure
+  store: DraftStore<Context> // Context: what the procedure's resolvers see
+  maxBytes?: number // default 100_000
+}): {
+  load: QueryProcedure<{ input: DraftKey; output: DraftSnapshot | null }>
+  save: MutationProcedure<{ input: SaveDraftInput; output: SaveDraftResult }>
+  clear: MutationProcedure<{ input: DraftKey; output: void }>
+}
+```
+
+Builds the draft procedures on your procedure. Mount the result in your router (`drafts: createDraftRouter(...)`). Inputs are checked with plain functions (`parseDraftKey`, `createSaveInputParser`): ids are 1–200 characters, the snapshot must have the right shape and fit in `maxBytes` of JSON. Values are **not** checked against your form schema. A save older than the stored draft (by `updatedAt`) is ignored and returns `{ saved: false, updatedAt }`.
+
+```typescript
+interface DraftKey {
+  flowId: string
+  draftId: string
+}
+interface SaveDraftInput extends DraftKey {
+  snapshot: DraftSnapshot
+}
+interface SaveDraftResult {
+  saved: boolean
+  updatedAt: number
+}
+```
+
+---
+
+### `DraftStore`
+
+```typescript
+interface DraftStore<TContext> {
+  get: (ctx: TContext, key: DraftKey) => Promise<DraftSnapshot | null>
+  set: (ctx: TContext, key: DraftKey, snapshot: DraftSnapshot) => Promise<void>
+  delete: (ctx: TContext, key: DraftKey) => Promise<void>
+}
+```
+
+Where the server keeps drafts. Scope them with the context, for example by `ctx.userId`.
+
+---
+
+### `trpcDraftStorage`
+
+```typescript
+function trpcDraftStorage(
+  client: DraftProceduresClient, // e.g. trpc.drafts
+  options: { flowId: string; draftId?: string } // draftId defaults to 'default'
+): DraftStorage
+```
+
+A [`DraftStorage`](#draftstorage) that calls the draft procedures. Pass it as `drafts.storage`. A malformed `load` response counts as no draft; request errors reach the flow as `draftStatus: 'error'`.
+
+---
+
+### `memoryDraftStore`
+
+```typescript
+function memoryDraftStore<TContext>(options?: {
+  scope?: (ctx: TContext) => string
+}): DraftStore<TContext> & { size: () => number }
+```
+
+Keeps drafts in a `Map`, scoped by `scope(ctx)`. For tests and demos: drafts are lost on restart.
 
 ---
 

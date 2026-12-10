@@ -171,14 +171,28 @@ epoch/
 │   │   ├── navigation/
 │   │   ├── validation/
 │   │   └── types.ts
-│   └── react/         # Only React dependency
-│       ├── FormFlowProvider.tsx
-│       ├── useFormFlow.ts
-│       ├── useStepFields.ts
-│       └── usePersistedDraft.ts
+│   ├── react/         # Only React dependency
+│   │   ├── FormFlowProvider.tsx
+│   │   ├── useFormFlow.ts
+│   │   ├── useStepFields.ts
+│   │   └── usePersistedDraft.ts
+│   └── trpc/          # Only tRPC dependency (types only at runtime)
+│       ├── createDraftRouter.ts
+│       ├── trpcDraftStorage.ts
+│       └── memoryDraftStore.ts
 ```
 
-**Rule:** `core` never imports from `react`. `react` only imports types and `core` exports. No circular dependencies.
+**Rule:** `core` never imports from `react` or `trpc`. `react` and `trpc` only import `core` exports. No circular dependencies.
+
+---
+
+## tRPC (`submitTo`, `@epochflow/trpc`)
+
+**Submitting.** `submitTo` accepts anything with `mutate(input)` or `mutateAsync(input)`, so core needs no tRPC import and the types still flow: the schema's output must fit the procedure's input, and `data` takes the procedure's output type. A tRPC client procedure is a proxy that returns a function for any property, so core picks `mutateAsync` only when the target owns it (a React Query result) and calls `mutate` otherwise.
+
+**Server drafts.** `createDraftRouter` builds `load`, `save` and `clear` on the procedure you pass, so your auth middleware runs first and the store receives its context. It is generic over the procedure's context, so the store's `ctx` is typed. Inputs are checked by plain parser functions (no validator dependency), drafts may be partial or invalid, and a size limit applies. `save` keeps the draft with the newest `updatedAt`, so a slow request from one device can't overwrite a newer save from another. The package has no runtime tRPC import; `@trpc/server` is a peer dependency for types.
+
+**Client.** `trpcDraftStorage(trpc.drafts, { flowId })` adapts the procedures to the async `DraftStorage` interface, so the draft engine is the same for `localStorage` and the server.
 
 ---
 
@@ -239,8 +253,7 @@ On error: status = 'error', store.submitError = error, return null
 ## Future Architecture Directions
 
 - **URL sync** — Sync `currentStep` to `?step=workspace` for back-button support.
-- **Branching steps** — DAG instead of linear array for conditional flows.
-- **Server-side rendering** — Hydrate drafts from cookies instead of localStorage.
+- **Server-side rendering** — Load the server draft during SSR and pass it to the flow, so the first paint already shows it.
 - **Vue / Svelte adapters** — Reuse `core` with framework-specific bindings.
 
 ---

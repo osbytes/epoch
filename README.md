@@ -23,7 +23,8 @@ Epoch Flow is a thin, headless workflow orchestrator that composes **Zod** and *
 - **Step-based navigation** — Linear `next` / `back` / `goTo` with built-in guards
 - **Per-step Zod validation** — Only validate the fields visible on the current step
 - **Drafts** — Saves values and the current step (debounced) to `localStorage` or your own storage; resumes where the user left off, with versioning and an optional restore prompt
-- **Typed tRPC mutations** — Submit flows directly to your tRPC router with full inference
+- **Typed tRPC mutations** — `submitTo: trpc.workspace.create`: the schema output must fit the procedure's input, and the result is typed
+- **Server drafts** — `@epochflow/trpc` keeps drafts on your server, per user, so people can resume on another device
 - **Headless by design** — Bring your own UI; zero styling opinions
 - **Framework-agnostic core** — Vanilla JS state machine + store; React bindings in a separate package
 - **Lightweight** — ~9 KB total (gzipped) including React bindings
@@ -38,11 +39,13 @@ pnpm add @epochflow/react zod react react-dom
 
 > `@epochflow/core` is included automatically as a dependency of `@epochflow/react`.
 
-If you plan to submit data via tRPC, also install your tRPC client packages:
+For drafts saved on your server with tRPC v11, also install:
 
 ```bash
-npm install @trpc/client @trpc/server
+pnpm add @epochflow/trpc @trpc/server @trpc/client
 ```
+
+Submitting to a tRPC mutation (`submitTo`) works without `@epochflow/trpc`.
 
 ## Compatibility
 
@@ -51,8 +54,7 @@ npm install @trpc/client @trpc/server
 | React           | `^18.0.0 \| ^19.0.0` |
 | React DOM       | `^18.0.0 \| ^19.0.0` |
 | Validator       | Any [Standard Schema](https://standardschema.dev): Zod `^3.24` or `^4`, Valibot, ArkType |
-| tRPC Client     | `^10.0.0 \| ^11.0.0` (optional) |
-| tRPC Server     | `^10.0.0 \| ^11.0.0` (optional) |
+| tRPC            | `submitTo`: any version with `mutate`; `@epochflow/trpc`: `^11.0.0` |
 
 > **React Server Components (RSC):** Epoch Flow is currently client-only. It works inside `"use client"` boundaries in Next.js App Router.
 
@@ -126,6 +128,7 @@ Epoch Flow provides its own lightweight controlled-state form handling (`values`
 |---------|---------|---------|
 | `@epochflow/core` | Framework-agnostic state machine, store, validation, persistence | Included with `@epochflow/react` |
 | `@epochflow/react` | React provider, hooks (`useFormFlow`, `useStepFields`, `usePersistedDraft`) | `npm i @epochflow/react` |
+| `@epochflow/trpc` | Server drafts over tRPC v11 (`createDraftRouter`, `trpcDraftStorage`) | `npm i @epochflow/trpc` |
 
 ## Compared to...
 

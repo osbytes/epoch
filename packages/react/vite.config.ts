@@ -14,8 +14,6 @@ export default defineConfig({
         'react',
         'react-dom',
         'react-hook-form',
-        '@trpc/client',
-        '@trpc/server',
         'zod',
         '@epochflow/core',
       ],
