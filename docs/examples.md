@@ -10,7 +10,7 @@ A 4-step wizard with workspace creation, team info, optional invites, and review
 
 ```typescript
 import { z } from 'zod'
-import { createFormFlow } from '@epochflow/core'
+import { createFormFlow, localStorageDraft } from '@epochflow/core'
 
 const OnboardingSchema = z.object({
   workspaceName: z.string().min(1),
@@ -30,7 +30,7 @@ const flow = createFormFlow({
     invite: ['teammateEmails'],
     review: [],
   },
-  persist: { key: 'onboarding-draft', debounceMs: 800 },
+  drafts: { storage: localStorageDraft({ key: 'onboarding-draft' }) },
   mutation: async (data) => {
     const response = await fetch('/api/workspaces', {
       method: 'POST',

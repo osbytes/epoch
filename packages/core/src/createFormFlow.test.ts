@@ -1,6 +1,7 @@
 import { describe, it, expect, expectTypeOf, vi } from 'vitest'
 import { z } from 'zod'
 import { createFormFlow } from './createFormFlow'
+import { localStorageDraft } from './drafts/localStorageDraft'
 
 const TestSchema = z.object({
   firstName: z.string().min(1, 'First name is required'),
@@ -370,7 +371,7 @@ describe('createFormFlow types', () => {
 })
 
 describe('createFormFlow without a browser', () => {
-  it('should create and hydrate a persisted flow when localStorage is missing', () => {
+  it('should create and hydrate a localStorage draft flow when localStorage is missing', async () => {
     const originalStorage = globalThis.localStorage
     Reflect.deleteProperty(globalThis, 'localStorage')
 
@@ -378,10 +379,11 @@ describe('createFormFlow without a browser', () => {
       const flow = createFormFlow({
         schema: TestSchema,
         steps: { personal: ['firstName'] },
-        persist: { key: 'ssr-draft' },
+        drafts: { storage: localStorageDraft({ key: 'ssr-draft' }) },
       })
-      expect(() => flow.hydrate()).not.toThrow()
+      await expect(flow.hydrate()).resolves.toBeUndefined()
       expect(flow.store.getState().values).toEqual({})
+      expect(flow.store.getState().draftStatus).toBe('ready')
     } finally {
       globalThis.localStorage = originalStorage
     }

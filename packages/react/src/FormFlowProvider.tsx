@@ -52,7 +52,8 @@ export function FormFlowProvider<
   flow: FormFlow<TValues, TOutput, TStep, TResult>
 }): JSX.Element {
   useEffect(() => {
-    flow.hydrate()
+    // Load failures land in state (draftStatus / draftError), not here.
+    void flow.hydrate()
   }, [flow])
 
   return (

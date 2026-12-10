@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { act, render, screen, fireEvent } from '@testing-library/react'
 import { z } from 'zod'
-import { createFormFlow } from '@epochflow/core'
+import { createFormFlow, memoryDraft } from '@epochflow/core'
+import type { DraftsConfig, DraftSnapshot } from '@epochflow/core'
 import {
   FormFlowProvider,
   useFormFlow,
@@ -17,14 +18,14 @@ const TestSchema = z.object({
 
 type TestData = z.infer<typeof TestSchema>
 
-function createTestFlow(persistKey?: string) {
+function createTestFlow(drafts?: DraftsConfig) {
   return createFormFlow({
     schema: TestSchema,
     steps: {
       personal: ['firstName', 'lastName'],
       contact: ['email'],
     },
-    persist: persistKey ? { key: persistKey } : undefined,
+    drafts,
   })
 }
 
@@ -264,72 +265,44 @@ describe('useStepFields', () => {
 })
 
 describe('usePersistedDraft', () => {
-  class MockStorage implements Storage {
-    private data: Record<string, string> = {}
-
-    get length(): number {
-      return Object.keys(this.data).length
-    }
-
-    getItem(key: string): string | null {
-      return this.data[key] ?? null
-    }
-
-    setItem(key: string, value: string): void {
-      this.data[key] = value
-    }
-
-    removeItem(key: string): void {
-      delete this.data[key]
-    }
-
-    clear(): void {
-      this.data = {}
-    }
-
-    key(index: number): string | null {
-      return Object.keys(this.data)[index] ?? null
-    }
+  const savedDraft: DraftSnapshot = {
+    version: 1,
+    step: 'contact',
+    values: { firstName: 'Saved', lastName: 'User' },
+    updatedAt: 1000,
   }
-
-  beforeEach(() => {
-    globalThis.localStorage = new MockStorage()
-    vi.useFakeTimers()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
 
   function DraftComponent() {
     const draft = usePersistedDraft()
+    const { values, currentStep, reset } = useFormFlow<TestData>()
 
     return (
       <div>
-        <div data-testid="has-draft">{draft.hasDraft ? 'yes' : 'no'}</div>
-        <div data-testid="show-restore-prompt">
-          {draft.shouldShowRestorePrompt ? 'yes' : 'no'}
+        <div data-testid="draft-status">{draft.draftStatus}</div>
+        <div data-testid="has-pending">
+          {draft.hasPendingDraft ? 'yes' : 'no'}
         </div>
-        <button data-testid="save-draft" onClick={draft.saveDraft}>
-          Save
-        </button>
-        <button data-testid="clear-draft" onClick={draft.clearDraft}>
-          Clear
-        </button>
+        <div data-testid="last-saved">{String(draft.lastSavedAt)}</div>
+        <div data-testid="draft-values">{JSON.stringify(values)}</div>
+        <div data-testid="draft-step">{currentStep}</div>
         <button data-testid="restore-draft" onClick={draft.restoreDraft}>
           Restore
+        </button>
+        <button
+          data-testid="discard-draft"
+          onClick={() => void draft.discardDraft()}
+        >
+          Discard
+        </button>
+        <button data-testid="reset" onClick={reset}>
+          Reset
         </button>
       </div>
     )
   }
 
-  it('should detect existing draft on mount', () => {
-    globalThis.localStorage.setItem(
-      'draft-test',
-      JSON.stringify({ firstName: 'Saved' })
-    )
-
-    const flow = createTestFlow('draft-test')
+  it('should load and restore the draft when the provider mounts', async () => {
+    const flow = createTestFlow({ storage: memoryDraft(savedDraft) })
 
     render(
       <FormFlowProvider flow={flow}>
@@ -337,164 +310,115 @@ describe('usePersistedDraft', () => {
       </FormFlowProvider>
     )
 
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('yes')
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('yes')
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('draft-status')).toHaveTextContent('ready')
+    })
+    expect(screen.getByTestId('draft-values')).toHaveTextContent(
+      '"firstName":"Saved"'
+    )
+    expect(screen.getByTestId('draft-step')).toHaveTextContent('contact')
   })
 
-  it('should load the saved draft into the flow when the provider mounts', () => {
-    globalThis.localStorage.setItem(
-      'draft-test',
-      JSON.stringify({ firstName: 'Saved' })
-    )
-    const flow = createTestFlow('draft-test')
-    expect(flow.store.getState().values).toEqual({})
+  it('should wait for restoreDraft in prompt mode', async () => {
+    const flow = createTestFlow({
+      storage: memoryDraft(savedDraft),
+      restore: 'prompt',
+    })
 
     render(
       <FormFlowProvider flow={flow}>
-        <TestComponent />
+        <DraftComponent />
       </FormFlowProvider>
     )
 
-    expect(screen.getByTestId('values')).toHaveTextContent(
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('has-pending')).toHaveTextContent('yes')
+    })
+    expect(screen.getByTestId('draft-values')).toHaveTextContent('{}')
+
+    fireEvent.click(screen.getByTestId('restore-draft'))
+
+    expect(screen.getByTestId('has-pending')).toHaveTextContent('no')
+    expect(screen.getByTestId('draft-values')).toHaveTextContent(
       '"firstName":"Saved"'
     )
   })
 
-  it('should reset values, step and draft', () => {
-    const flow = createTestFlow('draft-test')
-
-    function ResetComponent() {
-      const { values, currentStep, reset } = useFormFlow<TestData>()
-      return (
-        <div>
-          <div data-testid="reset-values">{JSON.stringify(values)}</div>
-          <div data-testid="reset-step">{currentStep}</div>
-          <button data-testid="reset-btn" onClick={reset}>
-            Reset
-          </button>
-        </div>
-      )
-    }
+  it('should delete the draft on discard', async () => {
+    const storage = memoryDraft(savedDraft)
+    const flow = createTestFlow({ storage, restore: 'prompt' })
 
     render(
       <FormFlowProvider flow={flow}>
-        <ResetComponent />
+        <DraftComponent />
       </FormFlowProvider>
     )
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('has-pending')).toHaveTextContent('yes')
+    })
+
+    fireEvent.click(screen.getByTestId('discard-draft'))
+
+    await vi.waitFor(() => {
+      expect(storage.current()).toBeNull()
+    })
+    expect(screen.getByTestId('has-pending')).toHaveTextContent('no')
+  })
+
+  it('should report when the draft was saved', async () => {
+    const storage = memoryDraft()
+    const flow = createTestFlow({ storage, debounceMs: 0 })
+
+    render(
+      <FormFlowProvider flow={flow}>
+        <DraftComponent />
+      </FormFlowProvider>
+    )
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('draft-status')).toHaveTextContent('ready')
+    })
+
     act(() => {
-      flow.setValues({ firstName: 'John' })
-      flow.next()
-      vi.advanceTimersByTime(1000)
+      flow.setValues({ firstName: 'Ada' })
     })
-    expect(globalThis.localStorage.getItem('draft-test')).not.toBeNull()
 
-    fireEvent.click(screen.getByTestId('reset-btn'))
-
-    expect(screen.getByTestId('reset-values')).toHaveTextContent('{}')
-    expect(screen.getByTestId('reset-step')).toHaveTextContent('personal')
-    expect(globalThis.localStorage.getItem('draft-test')).toBeNull()
-  })
-
-  it('should save draft', () => {
-    const flow = createTestFlow('draft-test')
-
-    render(
-      <FormFlowProvider flow={flow}>
-        <DraftComponent />
-      </FormFlowProvider>
-    )
-
-    flow.setValues({ firstName: 'John' })
-    vi.advanceTimersByTime(1000)
-
-    fireEvent.click(screen.getByTestId('save-draft'))
-
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('yes')
-  })
-
-  it('should clear draft', () => {
-    globalThis.localStorage.setItem(
-      'draft-test',
-      JSON.stringify({ firstName: 'Saved' })
-    )
-
-    const flow = createTestFlow('draft-test')
-
-    render(
-      <FormFlowProvider flow={flow}>
-        <DraftComponent />
-      </FormFlowProvider>
-    )
-
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('yes')
-
-    fireEvent.click(screen.getByTestId('clear-draft'))
-
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('no')
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('no')
-  })
-
-  it('should set shouldShowRestorePrompt false after restoreDraft while hasDraft stays true', () => {
-    globalThis.localStorage.setItem(
-      'draft-test',
-      JSON.stringify({ firstName: 'Saved', lastName: 'User', email: 'a@b.co' })
-    )
-
-    const flow = createTestFlow('draft-test')
-
-    render(
-      <FormFlowProvider flow={flow}>
-        <DraftComponent />
-      </FormFlowProvider>
-    )
-
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('yes')
-
-    fireEvent.click(screen.getByTestId('restore-draft'))
-
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('yes')
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('no')
-  })
-
-  it('should show restore prompt again after clearDraft then saveDraft', () => {
-    globalThis.localStorage.setItem(
-      'draft-test',
-      JSON.stringify({ firstName: 'Saved' })
-    )
-
-    const flow = createTestFlow('draft-test')
-
-    render(
-      <FormFlowProvider flow={flow}>
-        <DraftComponent />
-      </FormFlowProvider>
-    )
-
-    fireEvent.click(screen.getByTestId('clear-draft'))
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('no')
-
-    flow.setValues({
-      firstName: 'John',
-      lastName: 'Doe',
-      email: 'john@example.com',
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('last-saved')).not.toHaveTextContent('null')
     })
-    fireEvent.click(screen.getByTestId('save-draft'))
-
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('yes')
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('yes')
+    expect(storage.current()?.values).toEqual({ firstName: 'Ada' })
   })
 
-  it('should return false for hasDraft and restore prompt when no persist config', () => {
-    const flow = createTestFlow()
+  it('should clear values, step and draft on reset', async () => {
+    const storage = memoryDraft(savedDraft)
+    const flow = createTestFlow({ storage })
 
     render(
       <FormFlowProvider flow={flow}>
         <DraftComponent />
       </FormFlowProvider>
     )
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('draft-step')).toHaveTextContent('contact')
+    })
 
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('no')
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('no')
+    fireEvent.click(screen.getByTestId('reset'))
+
+    expect(screen.getByTestId('draft-values')).toHaveTextContent('{}')
+    expect(screen.getByTestId('draft-step')).toHaveTextContent('personal')
+    await vi.waitFor(() => {
+      expect(storage.current()).toBeNull()
+    })
+  })
+
+  it('should stay idle without drafts configured', () => {
+    render(
+      <FormFlowProvider flow={createTestFlow()}>
+        <DraftComponent />
+      </FormFlowProvider>
+    )
+
+    expect(screen.getByTestId('draft-status')).toHaveTextContent('idle')
+    expect(screen.getByTestId('has-pending')).toHaveTextContent('no')
   })
 })
 

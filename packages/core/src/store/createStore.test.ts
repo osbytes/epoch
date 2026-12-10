@@ -15,6 +15,10 @@ function createMockState(): FlowState<{ name: string }> {
     isValidating: false,
     submitError: null,
     data: null,
+    draftStatus: 'idle',
+    pendingDraft: null,
+    lastSavedAt: null,
+    draftError: null,
   }
 }
 

@@ -16,12 +16,11 @@ import { SuccessScreen } from './components/SuccessScreen'
 const stepOrder = ['workspace', 'team', 'invite', 'review']
 
 function DraftBanner(): JSX.Element | null {
-  const { shouldShowRestorePrompt, clearDraft, restoreDraft } =
-    usePersistedDraft()
+  const { hasPendingDraft, discardDraft, restoreDraft } = usePersistedDraft()
   const [isVisible, setIsVisible] = useState(false)
 
   useEffect(() => {
-    if (!shouldShowRestorePrompt) {
+    if (!hasPendingDraft) {
       setIsVisible(false)
       return undefined
     }
@@ -33,15 +32,15 @@ function DraftBanner(): JSX.Element | null {
     return () => {
       clearTimeout(timer)
     }
-  }, [shouldShowRestorePrompt])
+  }, [hasPendingDraft])
 
   const handleRestore = useCallback((): void => {
     restoreDraft()
   }, [restoreDraft])
 
   const handleDismiss = useCallback((): void => {
-    clearDraft()
-  }, [clearDraft])
+    void discardDraft()
+  }, [discardDraft])
 
   if (!isVisible) return null
 

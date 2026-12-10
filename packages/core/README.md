@@ -1,6 +1,6 @@
 # @epochflow/core
 
-> Framework-agnostic state machine + persistence engine for multi-step forms.
+> Framework-agnostic store, navigation, validation and drafts for multi-step forms.
 
 ## Install
 

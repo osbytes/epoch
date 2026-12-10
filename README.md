@@ -22,7 +22,7 @@ Epoch Flow is a thin, headless workflow orchestrator that composes **Zod** and *
 
 - **Step-based navigation** — Linear `next` / `back` / `goTo` with built-in guards
 - **Per-step Zod validation** — Only validate the fields visible on the current step
-- **Draft persistence** — Auto-save to `localStorage` with debounce; restore on return
+- **Drafts** — Saves values and the current step (debounced) to `localStorage` or your own storage; resumes where the user left off, with versioning and an optional restore prompt
 - **Typed tRPC mutations** — Submit flows directly to your tRPC router with full inference
 - **Headless by design** — Bring your own UI; zero styling opinions
 - **Framework-agnostic core** — Vanilla JS state machine + store; React bindings in a separate package
@@ -60,7 +60,7 @@ npm install @trpc/client @trpc/server
 
 ```tsx
 import { z } from 'zod'
-import { createFormFlow } from '@epochflow/core'
+import { createFormFlow, localStorageDraft } from '@epochflow/core'
 import { FormFlowProvider, useFormFlow } from '@epochflow/react'
 
 const LeadSchema = z.object({
@@ -77,7 +77,7 @@ const flow = createFormFlow({
     personal: ['firstName', 'lastName'],
     contact: ['email'],
   },
-  persist: { key: 'lead-draft', debounceMs: 1000 },
+  drafts: { storage: localStorageDraft({ key: 'lead-draft' }) },
   mutation: async (data) => {
     const response = await fetch('/api/leads', {
       method: 'POST',

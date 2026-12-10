@@ -37,7 +37,7 @@
 │  ┌───────▼──────────────────▼────────┐  │
 │  │         createFormFlow            │  │
 │  │  ┌─────────┐    ┌──────────────┐ │  │
-│  │  │ validator│    │persistEngine │ │  │
+│  │  │ validator│    │ drafts       │ │  │
 │  │  └─────────┘    └──────────────┘ │  │
 │  └───────────────────────────────────┘  │
 └─────────────────────────────────────────┘
@@ -111,32 +111,23 @@ When `validateCurrentStep()` is called:
 
 ---
 
-## Persistence (`createPersistEngine`)
+## Drafts (`createDraftController`)
+
+A draft is a `DraftSnapshot`: the values, the step the user was on, a format `version` and `updatedAt`. Drafts go through a `DraftStorage` with async `load`, `save` and `clear`, so the same engine works with `localStorage`, memory, or a server.
 
 ### How It Works
 
-1. **Load** on `flow.hydrate()`, never at creation, so server rendering never touches storage. `FormFlowProvider` calls it in an effect. Saved fields the flow doesn't know are dropped.
-2. **Auto-save** via store subscription — a debounced write whenever `values` change (error and status updates don't trigger a write).
-3. **Clear** on successful submit and on `reset()` — removes the draft so users don't see stale data on return.
+1. **Load** on `flow.hydrate()`, never at creation, so server rendering never touches storage. `FormFlowProvider` calls it in an effect. Status is `hydrating` / `draftStatus: 'loading'` meanwhile.
+2. **Upgrade or discard**: a draft from another `version` goes through `migrate`, or is deleted.
+3. **Restore**: known fields only, and the saved step if it still exists and is active. In `prompt` mode the snapshot waits in `pendingDraft` instead.
+4. **Save**: a store subscription schedules a debounced save when the values or the current step change (compared by reference, so error and status updates don't trigger writes). Saves are queued so the last change wins.
+5. **Clear** on successful submit and on `reset()`.
 
-Every storage call does nothing when `localStorage` is unavailable (server, workers, blocked storage).
+**Why does saving wait for the load?** Otherwise the empty form on a new device would overwrite the draft saved on another one before it loaded. For the same reason, a failed load leaves saving off until `hydrate()` succeeds.
 
-```typescript
-const engine = createPersistEngine({ key: 'draft', debounceMs: 1000 })
+**Why debounce?** It avoids a write (or a request) per keystroke. The default is 1s; `flushDraft()` saves immediately when you need it.
 
-// Auto-wire to store
-engine.connectToStore(store)
-```
-
-**Why debounce?**
-
-- Prevents excessive `localStorage` writes on every keystroke.
-- Default 1s is a good balance between durability and performance.
-
-**Serialization:**
-
-- Uses `JSON.stringify` / `JSON.parse`.
-- Dates are serialized as ISO strings — document this caveat if your schema uses `z.date()`.
+**Serialization:** drafts are plain JSON. Dates become ISO strings, so keep that in mind if your schema uses dates.
 
 ---
 
@@ -164,9 +155,9 @@ This is the official React pattern for external stores. It:
 - Context re-renders all consumers on every change. With `useSyncExternalStore`, only components calling the hook re-render.
 - The store is framework-agnostic — future Vue/Svelte adapters can reuse the same core.
 
-### Draft restore UI (`usePersistedDraft`)
+### Draft UI (`usePersistedDraft`)
 
-`usePersistedDraft` reports `hasDraft` when storage holds a snapshot, and `shouldShowRestorePrompt` for whether to show a restore affordance on the current `FormFlowProvider` mount. Calling `restoreDraft()` keeps `hasDraft` true (the snapshot remains) but clears the prompt until the draft is cleared and saved again or the provider remounts—so apps do not need parallel visibility state for the common “restore once per visit” pattern.
+`usePersistedDraft` exposes the draft fields from state (`draftStatus`, `pendingDraft`, `lastSavedAt`, `draftError`) plus `restoreDraft`, `discardDraft` and `flushDraft`. With `restore: 'prompt'`, show a banner while `hasPendingDraft` is true; restoring or discarding clears it.
 
 ---
 
@@ -206,7 +197,7 @@ Subscribers notified (useSyncExternalStore)
     ↓
 React re-renders component with new values
     ↓
-Persist engine debounce-saves to localStorage
+Draft controller debounce-saves values and step to the draft storage
 ```
 
 ### User Clicks Next

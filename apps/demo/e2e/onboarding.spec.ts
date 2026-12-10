@@ -110,14 +110,16 @@ test.describe('SaaS Onboarding Wizard', () => {
     await expect(page.getByTestId('draft-banner')).toBeVisible()
     await page.getByTestId('restore-draft-button').click()
 
-    // Values should be restored
+    // The user lands back on the step they were on, with its values
+    await expect(page.getByTestId('team-size-select')).toHaveValue('21-50')
+    await expect(page.getByTestId('use-case-select')).toHaveValue('Marketing')
+
+    // Earlier steps are restored too
+    await page.getByTestId('back-button').click()
     await expect(page.getByTestId('workspace-name-input')).toHaveValue(
       'Persisted Workspace'
     )
     await expect(page.getByTestId('url-slug-input')).toHaveValue('persisted')
-    await page.getByTestId('next-button').click()
-    await expect(page.getByTestId('team-size-select')).toHaveValue('21-50')
-    await expect(page.getByTestId('use-case-select')).toHaveValue('Marketing')
   })
 
   test('should allow skipping invite step with no teammates', async ({

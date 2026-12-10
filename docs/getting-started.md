@@ -77,7 +77,7 @@ export type OnboardingData = z.infer<typeof OnboardingSchema>
 Use `createFormFlow` to wire your schema, steps, persistence, and optional mutation together.
 
 ```typescript
-import { createFormFlow } from '@epochflow/core'
+import { createFormFlow, localStorageDraft } from '@epochflow/core'
 import { OnboardingSchema } from './schema'
 
 export const onboardingFlow = createFormFlow({
@@ -87,9 +87,9 @@ export const onboardingFlow = createFormFlow({
     team: ['teamSize', 'useCase'],
     review: [],
   },
-  persist: {
-    key: 'onboarding-draft',
-    debounceMs: 1000,
+  drafts: {
+    storage: localStorageDraft({ key: 'onboarding-draft' }),
+    restore: 'prompt',
   },
   mutation: async (data) => {
     // Your submit logic — tRPC, REST, GraphQL, etc.
@@ -106,9 +106,9 @@ export const onboardingFlow = createFormFlow({
 
 | Option | Required | Description |
 |--------|----------|-------------|
-| `schema` | ✅ | Zod schema for the full form |
+| `schema` | ✅ | Schema for the full form (Zod, Valibot, ArkType, ...) |
 | `steps` | ✅ | Maps step names → array of field keys |
-| `persist` | ❌ | Auto-saves draft to `localStorage` |
+| `drafts` | ❌ | Saves values and the current step as a draft |
 | `mutation` | ❌ | Async function called on `submit()` |
 
 ---
@@ -220,25 +220,23 @@ export function OnboardingWizard() {
 
 ---
 
-## Step 6: Add Persistence UI (Optional)
+## Step 6: Add a Draft Banner (Optional)
 
-If you configured `persist`, use `usePersistedDraft` to show a "restore draft" banner. Gate the banner on `shouldShowRestorePrompt` (not only `hasDraft`) so it hides after the user restores while the snapshot can stay in storage.
+With `restore: 'prompt'`, a saved draft waits until the user decides. Use `usePersistedDraft` to show a "restore draft" banner while `hasPendingDraft` is true. (With the default `restore: 'auto'`, the draft is restored straight away and you don't need a banner.)
 
 ```tsx
 import { usePersistedDraft } from '@epochflow/react'
-import type { OnboardingData } from './schema'
 
 export function DraftBanner() {
-  const { shouldShowRestorePrompt, restoreDraft, clearDraft } =
-    usePersistedDraft<OnboardingData>()
+  const { hasPendingDraft, restoreDraft, discardDraft } = usePersistedDraft()
 
-  if (!shouldShowRestorePrompt) return null
+  if (!hasPendingDraft) return null
 
   return (
     <div className="draft-banner">
       <p>You have a saved draft. Would you like to restore it?</p>
       <button onClick={restoreDraft}>Restore</button>
-      <button onClick={clearDraft}>Start fresh</button>
+      <button onClick={() => void discardDraft()}>Start fresh</button>
     </div>
   )
 }
@@ -298,6 +296,6 @@ export function ReviewStep() {
 
 | Problem | Cause | Fix |
 |---------|-------|-----|
-| "Values reset on refresh" | Not configuring `persist` | Add `persist: { key: '...' }` to `createFormFlow` |
+| "Values reset on refresh" | No `drafts` configured | Add `drafts: { storage: localStorageDraft({ key: '...' }) }` to `createFormFlow` |
 | "Type errors on `values`" | Missing generic on `useFormFlow` | Use `useFormFlow<YourDataType>()` |
 | "Submit button does nothing" | No `mutation` configured | Pass a `mutation` function to `createFormFlow` |

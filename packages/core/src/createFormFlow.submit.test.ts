@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { z } from 'zod'
 import { createFormFlow } from './createFormFlow'
+import { memoryDraft } from './drafts/memoryDraft'
 
 const TestSchema = z.object({
   firstName: z.string().min(1, 'First name is required'),
@@ -17,8 +18,7 @@ const validValues: TestData = {
 }
 
 function createTestFlow<TResult>(
-  mutation?: (input: TestData) => Promise<TResult>,
-  persistKey?: string
+  mutation?: (input: TestData) => Promise<TResult>
 ) {
   return createFormFlow({
     schema: TestSchema,
@@ -27,7 +27,6 @@ function createTestFlow<TResult>(
       contact: ['email'],
     },
     mutation,
-    persist: persistKey === undefined ? undefined : { key: persistKey },
   })
 }
 
@@ -122,26 +121,20 @@ describe('createFormFlow submit', () => {
   })
 
   it('should clear the saved draft after a successful submit', async () => {
-    const storage = new Map<string, string>()
-    globalThis.localStorage = {
-      length: 0,
-      clear: () => storage.clear(),
-      getItem: (key) => storage.get(key) ?? null,
-      key: () => null,
-      removeItem: (key) => {
-        storage.delete(key)
-      },
-      setItem: (key, value) => {
-        storage.set(key, value)
-      },
-    }
-    const flow = createTestFlow(async () => 'ok', 'submit-draft')
+    const storage = memoryDraft()
+    const flow = createFormFlow({
+      schema: TestSchema,
+      steps: { personal: ['firstName', 'lastName'], contact: ['email'] },
+      mutation: async () => 'ok',
+      drafts: { storage },
+    })
+    await flow.hydrate()
     flow.setValues(validValues)
-    vi.advanceTimersByTime(1000)
-    expect(storage.has('submit-draft')).toBe(true)
+    await flow.flushDraft()
+    expect(storage.current()).not.toBeNull()
 
     await flow.submit()
 
-    expect(storage.has('submit-draft')).toBe(false)
+    expect(storage.current()).toBeNull()
   })
 })

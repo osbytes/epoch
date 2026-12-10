@@ -10,8 +10,9 @@ import type {
   StepsConfig,
 } from './types'
 import type { ValidationAdapter } from './validation/standardSchemaAdapter'
-import type { PersistEngine } from './store/persist'
 import type { Store } from './store/createStore'
+import type { DraftSnapshot } from './drafts/types'
+import type { DraftController } from './drafts/createDraftController'
 import { createStore } from './store/createStore'
 import {
   getNextStep,
@@ -20,7 +21,7 @@ import {
 } from './navigation/stateMachine'
 import { isStepActive, mergeErrors, toStepDefinition } from './navigation/steps'
 import { standardSchemaAdapter } from './validation/standardSchemaAdapter'
-import { createPersistEngine } from './store/persist'
+import { createDraftController } from './drafts/createDraftController'
 
 /**
  * The form flow instance returned by {@link createFormFlow}.
@@ -40,17 +41,22 @@ export interface FormFlow<
   store: Store<FlowState<TValues, TStep, TResult>>
   /** Validation adapter for per-step and full validation. */
   validator: ValidationAdapter<TValues, TOutput>
-  /** Persistence engine, or `null` if persistence is disabled. */
-  persistEngine: PersistEngine | null
   /** Ordered list of step names. */
   stepNames: readonly TStep[]
   /** Returns the fields that belong to a step. */
   getStepFields: (stepName: TStep) => readonly FieldKey<TValues>[]
   /**
-   * Loads the saved draft into the flow. Call it on the client (the React
-   * provider does this in an effect). Runs once; later calls do nothing.
+   * Loads the saved draft. Call it on the client (the React provider does
+   * this in an effect). Saving starts once it has loaded. Calling it again
+   * returns the same load, or retries if the last load failed.
    */
-  hydrate: () => void
+  hydrate: () => Promise<void>
+  /** Applies the draft waiting in `pendingDraft` (`prompt` restore mode). */
+  restoreDraft: () => void
+  /** Drops the pending draft and deletes the saved one. */
+  discardDraft: () => Promise<void>
+  /** Saves the draft now instead of waiting for the debounce. */
+  flushDraft: () => Promise<void>
   /**
    * Validates the current step (unless `validateOnNext` is `false`), then
    * moves to the next active step.
@@ -94,6 +100,17 @@ export interface FormFlow<
   /** Clears values, errors, progress and the saved draft. */
   reset: () => void
 }
+
+/** Draft fields of a flow that has no drafts configured. */
+const NO_DRAFT = {
+  draftStatus: 'idle',
+  pendingDraft: null,
+  lastSavedAt: null,
+  draftError: null,
+} satisfies Pick<
+  FlowState,
+  'draftStatus' | 'pendingDraft' | 'lastSavedAt' | 'draftError'
+>
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -171,7 +188,7 @@ export function createFormFlow<
   }
 
   function pickFields(
-    values: Partial<TValues>,
+    values: object,
     keep: (field: string) => boolean
   ): Partial<TValues> {
     const picked = Object.fromEntries(
@@ -205,26 +222,71 @@ export function createFormFlow<
       isDirty: false,
       submitError: null,
       data: null,
+      ...NO_DRAFT,
     }
   }
 
   const validator = standardSchemaAdapter(config.schema)
   const store = createStore(createInitialState())
-  const persistEngine =
-    config.persist === undefined ? null : createPersistEngine(config.persist)
-  persistEngine?.connectToStore(store)
 
-  let hydrated = false
+  function takeSnapshot(version: number): DraftSnapshot {
+    const { values, currentStep } = store.getState()
+    const record: Record<string, unknown> = Object.fromEntries(
+      Object.entries(values)
+    )
+    return { version, step: currentStep, values: record, updatedAt: Date.now() }
+  }
 
-  function hydrate(): void {
-    if (hydrated || persistEngine === null) return
-    hydrated = true
-    const saved = persistEngine.load()
-    if (isKnownValues(saved)) {
-      store.setState(
-        valuesPatch(pickFields(saved, (field) => knownFields.has(field)))
-      )
-    }
+  /** Restores a draft's known fields and, if it is still active, its step. */
+  function applySnapshot(snapshot: DraftSnapshot): void {
+    const patch = valuesPatch(
+      pickFields(snapshot.values, (field) => knownFields.has(field))
+    )
+    const savedStep = stepNames.find((stepName) => stepName === snapshot.step)
+    const step =
+      savedStep !== undefined && patch.activeSteps.includes(savedStep)
+        ? savedStep
+        : (patch.activeSteps[0] ?? firstStep)
+    store.setState({
+      ...patch,
+      currentStep: step,
+      visitedSteps: patch.activeSteps.slice(
+        0,
+        patch.activeSteps.indexOf(step) + 1
+      ),
+      errors: {},
+      isDirty: false,
+    })
+  }
+
+  const drafts: DraftController | null =
+    config.drafts === undefined
+      ? null
+      : createDraftController({
+          config: config.drafts,
+          subscribe: store.subscribe,
+          setDraftFields: store.setState,
+          getPendingDraft: () => store.getState().pendingDraft,
+          takeSnapshot,
+          changeKey: () => {
+            const { values, currentStep } = store.getState()
+            return [values, currentStep]
+          },
+          applySnapshot,
+        })
+
+  let hydration: Promise<void> | null = null
+
+  function hydrate(): Promise<void> {
+    if (drafts === null) return Promise.resolve()
+    if (hydration !== null) return hydration
+    store.setState(statusPatch('hydrating'))
+    hydration = drafts.hydrate().then(() => {
+      store.setState(statusPatch('idle'))
+      // Allow a retry when loading failed.
+      if (store.getState().draftStatus === 'error') hydration = null
+    })
+    return hydration
   }
 
   function isActive(stepName: TStep): boolean {
@@ -395,7 +457,7 @@ export function createFormFlow<
     try {
       const data = await mutation(result.data)
       store.setState({ ...statusPatch('success'), data, isDirty: false })
-      persistEngine?.clear()
+      await drafts?.clear()
       return data
     } catch (error: unknown) {
       store.setState({ ...statusPatch('error'), submitError: toError(error) })
@@ -404,9 +466,10 @@ export function createFormFlow<
   }
 
   function reset(): void {
-    store.setState(createInitialState())
+    const { draftStatus } = store.getState()
+    store.setState({ ...createInitialState(), draftStatus })
     // Clear after the state change so the save it scheduled is cancelled too.
-    persistEngine?.clear()
+    void drafts?.clear()
   }
 
   function currentStep(): TStep {
@@ -416,10 +479,12 @@ export function createFormFlow<
   return {
     store,
     validator,
-    persistEngine,
     stepNames,
     getStepFields: (stepName) => definitionOf(stepName).fields,
     hydrate,
+    restoreDraft: () => drafts?.restore(),
+    discardDraft: () => drafts?.discard() ?? Promise.resolve(),
+    flushDraft: () => drafts?.flush() ?? Promise.resolve(),
     next,
     back,
     goTo,

@@ -1,84 +1,58 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
+import type { DraftSnapshot, DraftStatus } from '@epochflow/core'
 import { useFormFlowContext } from './FormFlowProvider'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
 
 /**
  * Return type of the {@link usePersistedDraft} hook.
  */
 export interface UsePersistedDraftReturn {
-  /** Whether a persisted draft exists in localStorage. */
-  hasDraft: boolean
-  /**
-   * Whether to show a restore affordance for the current {@link FormFlowProvider} mount.
-   * Becomes `false` after `restoreDraft` applies a saved object, while `hasDraft` may stay
-   * `true` because the snapshot remains in storage.
-   */
-  shouldShowRestorePrompt: boolean
-  /** Manually saves the current form values as a draft. */
-  saveDraft: () => void
-  /** Restores the persisted draft values into the form state. */
+  /** State of the draft connection (`idle`, `loading`, `ready`, `saving`, `error`). */
+  draftStatus: DraftStatus
+  /** A loaded draft waiting for a decision (in `prompt` restore mode). */
+  pendingDraft: DraftSnapshot | null
+  /** Shortcut for `pendingDraft !== null`: show a "restore your draft?" prompt. */
+  hasPendingDraft: boolean
+  /** When the draft was last saved, in milliseconds since the epoch. */
+  lastSavedAt: number | null
+  /** Error from the last draft load or save, if any. */
+  draftError: Error | null
+  /** Applies the pending draft. */
   restoreDraft: () => void
-  /** Removes the persisted draft from localStorage. */
-  clearDraft: () => void
+  /** Drops the pending draft and deletes the saved one. */
+  discardDraft: () => Promise<void>
+  /** Saves now instead of waiting for the debounce. */
+  flushDraft: () => Promise<void>
 }
 
 /**
- * Opt-in hook for building draft save / restore UI.
+ * Draft status and actions, for building "Saved" indicators and
+ * "restore your draft?" prompts.
  *
- * Only works when `persist` is configured in `createFormFlow`.
+ * Only does something when `drafts` is configured in `createFormFlow`.
  *
- * @returns Draft status, restore-prompt visibility for this mount, and manual save/restore/clear actions.
+ * @returns Draft status plus restore, discard and flush actions.
  */
 export function usePersistedDraft(): UsePersistedDraftReturn {
-  const flow = useFormFlowContext<Record<string, unknown>>()
+  const flow = useFormFlowContext()
 
-  // load() returns null when storage is unavailable, so this is safe during
-  // server rendering.
-  const [hasDraft, setHasDraft] = useState(() => {
-    if (flow.persistEngine === null) return false
-    const saved = flow.persistEngine.load()
-    return saved !== null && saved !== undefined
-  })
+  const state = useSyncExternalStore(
+    flow.store.subscribe,
+    flow.store.getState,
+    flow.store.getState
+  )
 
-  const [restorePromptDismissed, setRestorePromptDismissed] = useState(false)
-
-  const shouldShowRestorePrompt = hasDraft && !restorePromptDismissed
-
-  const saveDraft = useCallback(() => {
-    if (flow.persistEngine === null) return
-
-    const currentValues = flow.store.getState().values
-    flow.persistEngine.save(currentValues)
-    setHasDraft(true)
-  }, [flow])
-
-  const restoreDraft = useCallback(() => {
-    if (flow.persistEngine === null) return
-
-    const saved = flow.persistEngine.load()
-    if (isRecord(saved)) {
-      flow.setValues(saved)
-      setHasDraft(true)
-      setRestorePromptDismissed(true)
-    }
-  }, [flow])
-
-  const clearDraft = useCallback(() => {
-    if (flow.persistEngine === null) return
-
-    flow.persistEngine.clear()
-    setHasDraft(false)
-    setRestorePromptDismissed(false)
-  }, [flow])
+  const restoreDraft = useCallback(() => flow.restoreDraft(), [flow])
+  const discardDraft = useCallback(() => flow.discardDraft(), [flow])
+  const flushDraft = useCallback(() => flow.flushDraft(), [flow])
 
   return {
-    hasDraft,
-    shouldShowRestorePrompt,
-    saveDraft,
+    draftStatus: state.draftStatus,
+    pendingDraft: state.pendingDraft,
+    hasPendingDraft: state.pendingDraft !== null,
+    lastSavedAt: state.lastSavedAt,
+    draftError: state.draftError,
     restoreDraft,
-    clearDraft,
+    discardDraft,
+    flushDraft,
   }
 }

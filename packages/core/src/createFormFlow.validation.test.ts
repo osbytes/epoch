@@ -1,34 +1,6 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { z } from 'zod'
 import { createFormFlow } from './createFormFlow'
-
-class MockStorage implements Storage {
-  private data: Record<string, string> = {}
-
-  get length(): number {
-    return Object.keys(this.data).length
-  }
-
-  getItem(key: string): string | null {
-    return this.data[key] ?? null
-  }
-
-  setItem(key: string, value: string): void {
-    this.data[key] = value
-  }
-
-  removeItem(key: string): void {
-    delete this.data[key]
-  }
-
-  clear(): void {
-    this.data = {}
-  }
-
-  key(index: number): string | null {
-    return Object.keys(this.data)[index] ?? null
-  }
-}
 
 const TestSchema = z.object({
   firstName: z.string().min(1, 'First name is required'),
@@ -36,30 +8,17 @@ const TestSchema = z.object({
   email: z.string().email('Invalid email'),
 })
 
-function createTestFlow(persistKey?: string) {
+function createTestFlow() {
   return createFormFlow({
     schema: TestSchema,
     steps: {
       personal: ['firstName', 'lastName'],
       contact: ['email'],
     },
-    persist: persistKey === undefined ? undefined : { key: persistKey },
   })
 }
 
-describe('createFormFlow validation and persistence', () => {
-  let mockStorage: MockStorage
-
-  beforeEach(() => {
-    mockStorage = new MockStorage()
-    globalThis.localStorage = mockStorage
-    vi.useFakeTimers()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
+describe('createFormFlow validation', () => {
   describe('validation', () => {
     it('should validate only the current step and store its errors', async () => {
       const flow = createTestFlow()
@@ -127,95 +86,6 @@ describe('createFormFlow validation and persistence', () => {
 
       expect(flow.store.getState().values).toEqual({ email: 'ada@example.com' })
       expect(flow.store.getState().isDirty).toBe(true)
-    })
-  })
-
-  describe('persistence', () => {
-    it('should not read storage until hydrate is called', () => {
-      mockStorage.setItem('draft', JSON.stringify({ firstName: 'Ada' }))
-      const getItem = vi.spyOn(mockStorage, 'getItem')
-
-      const flow = createTestFlow('draft')
-
-      expect(getItem).not.toHaveBeenCalled()
-      expect(flow.store.getState().values).toEqual({})
-    })
-
-    it('should restore saved values on hydrate', () => {
-      mockStorage.setItem('draft', JSON.stringify({ firstName: 'Ada' }))
-      const flow = createTestFlow('draft')
-
-      flow.hydrate()
-
-      expect(flow.store.getState().values).toEqual({ firstName: 'Ada' })
-      expect(flow.store.getState().isDirty).toBe(false)
-    })
-
-    it('should drop saved fields the flow does not know', () => {
-      mockStorage.setItem(
-        'draft',
-        JSON.stringify({ firstName: 'Ada', password: 'secret' })
-      )
-      const flow = createTestFlow('draft')
-
-      flow.hydrate()
-
-      expect(flow.store.getState().values).toEqual({ firstName: 'Ada' })
-    })
-
-    it('should ignore malformed drafts', () => {
-      mockStorage.setItem('draft', '["not", "an", "object"]')
-      const flow = createTestFlow('draft')
-
-      flow.hydrate()
-
-      expect(flow.store.getState().values).toEqual({})
-    })
-
-    it('should only hydrate once', () => {
-      mockStorage.setItem('draft', JSON.stringify({ firstName: 'Ada' }))
-      const flow = createTestFlow('draft')
-
-      flow.hydrate()
-      flow.setValues({ firstName: 'Grace' })
-      flow.hydrate()
-
-      expect(flow.store.getState().values).toEqual({ firstName: 'Grace' })
-    })
-
-    it('should auto-save values after the debounce', () => {
-      const flow = createTestFlow('draft')
-
-      flow.setValues({ firstName: 'Ada' })
-      vi.advanceTimersByTime(1000)
-
-      expect(mockStorage.getItem('draft')).toBe(
-        JSON.stringify({ firstName: 'Ada' })
-      )
-    })
-
-    it('should expose a null persistEngine when persistence is off', () => {
-      expect(createTestFlow().persistEngine).toBeNull()
-      expect(createTestFlow('draft').persistEngine).not.toBeNull()
-    })
-  })
-
-  describe('reset', () => {
-    it('should restore the initial state and clear the draft', () => {
-      const flow = createTestFlow('draft')
-      flow.setValues({ firstName: 'Ada' })
-      flow.next()
-      vi.advanceTimersByTime(1000)
-
-      flow.reset()
-      vi.advanceTimersByTime(1000)
-
-      const state = flow.store.getState()
-      expect(state.values).toEqual({})
-      expect(state.currentStep).toBe('personal')
-      expect(state.visitedSteps).toEqual(['personal'])
-      expect(state.isDirty).toBe(false)
-      expect(mockStorage.getItem('draft')).toBeNull()
     })
   })
 })

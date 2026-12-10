@@ -3,6 +3,7 @@ import type {
   InferOutput,
   StandardSchemaV1,
 } from './validation/standardSchema'
+import type { DraftSnapshot, DraftsConfig, DraftStatus } from './drafts/types'
 
 /** String keys of a form's values. */
 export type FieldKey<TValues> = Extract<keyof TValues, string>
@@ -71,6 +72,14 @@ export interface FlowState<
   submitError: Error | null
   /** Data returned by the last successful submit. */
   data: TResult | null
+  /** State of the draft connection. */
+  draftStatus: DraftStatus
+  /** A loaded draft waiting for `restoreDraft()` (in `prompt` restore mode). */
+  pendingDraft: DraftSnapshot | null
+  /** When the draft was last saved, in milliseconds since the epoch. */
+  lastSavedAt: number | null
+  /** Error from the last draft load or save, if any. */
+  draftError: Error | null
 }
 
 /**
@@ -164,13 +173,11 @@ export interface FlowConfig<
    * between before `goTo()` jumps forward. Defaults to `true`.
    */
   validateOnNext?: boolean
-  /** Optional persistence config for auto-saving draft values to localStorage. */
-  persist?: {
-    /** localStorage key used to store the draft. */
-    key: string
-    /** Debounce delay in milliseconds before persisting changes. */
-    debounceMs?: number
-  }
+  /**
+   * Saves progress (values and current step) as a draft, for example
+   * `{ storage: localStorageDraft({ key: 'onboarding' }) }`.
+   */
+  drafts?: DraftsConfig
   /** Optional async handler called with the parsed values on submit. */
   mutation?: (input: TOutput) => Promise<TResult>
 }

@@ -14,9 +14,10 @@
   - [`FlowStatus`](#flowstatus)
   - [`FormFlow`](#formflow)
   - [`createStore`](#createstore)
-  - [`createPersistEngine`](#createpersistengine)
-  - [`PersistConfig`](#persistconfig)
-  - [`PersistEngine`](#persistengine)
+  - [`DraftsConfig`](#draftsconfig)
+  - [`DraftStorage`](#draftstorage)
+  - [`localStorageDraft`](#localstoragedraft)
+  - [`memoryDraft`](#memorydraft)
   - [`standardSchemaAdapter`](#standardschemaadapter)
   - [`ValidationAdapter`](#validationadapter)
   - [Navigation helpers](#navigation-helpers)
@@ -59,7 +60,7 @@ const flow = createFormFlow({
     address: ['street', 'city', 'state'],
     review: [],
   },
-  persist: { key: 'my-draft', debounceMs: 1000 },
+  drafts: { storage: localStorageDraft({ key: 'my-draft' }) },
   mutation: (input) => api.createLead(input),
 })
 ```
@@ -73,7 +74,7 @@ interface FlowConfig<TValues, TOutput, TSteps, TResult> {
   schema: StandardSchemaV1<TValues, TOutput>
   steps: TSteps // Record<string, StepConfig<TValues>>
   validateOnNext?: boolean
-  persist?: { key: string; debounceMs?: number }
+  drafts?: DraftsConfig
   mutation?: (input: TOutput) => Promise<TResult>
 }
 ```
@@ -83,7 +84,7 @@ interface FlowConfig<TValues, TOutput, TSteps, TResult> {
 | `schema` | ✅ | Any [Standard Schema](https://standardschema.dev): Zod 3.24+ or 4, Valibot, ArkType, ... |
 | `steps` | ✅ | Step names mapped to their fields or a [`StepDefinition`](#stepdefinition), in display order |
 | `validateOnNext` | ❌ | Validate before `next()` moves on and before `goTo()` jumps forward. Default `true` |
-| `persist` | ❌ | Saves drafts to `localStorage` |
+| `drafts` | ❌ | Saves progress (values and step) as a draft; see [`DraftsConfig`](#draftsconfig) |
 | `mutation` | ❌ | Called with the parsed output when `submit()` passes validation |
 
 ---
@@ -136,6 +137,10 @@ interface FlowState<TValues, TStep extends string, TResult> {
   isSubmitting: boolean // status === 'submitting'
   submitError: Error | null
   data: TResult | null
+  draftStatus: DraftStatus // 'idle' | 'loading' | 'ready' | 'saving' | 'error'
+  pendingDraft: DraftSnapshot | null // waiting for restoreDraft() in prompt mode
+  lastSavedAt: number | null
+  draftError: Error | null
 }
 ```
 
@@ -161,10 +166,12 @@ What the flow is doing right now. After a submit it stays `success` or `error` u
 interface FormFlow<TValues, TOutput, TStep extends string, TResult> {
   store: Store<FlowState<TValues, TStep, TResult>>
   validator: ValidationAdapter<TValues, TOutput>
-  persistEngine: PersistEngine | null
   stepNames: readonly TStep[]
   getStepFields: (stepName: TStep) => readonly (keyof TValues & string)[]
-  hydrate: () => void
+  hydrate: () => Promise<void>
+  restoreDraft: () => void
+  discardDraft: () => Promise<void>
+  flushDraft: () => Promise<void>
   next: () => Promise<NavigationResult<TValues, TStep>>
   back: () => TStep | null
   goTo: (stepName: TStep, options?: { allowSkip?: boolean }) => Promise<NavigationResult<TValues, TStep>>
@@ -214,7 +221,10 @@ With `validateOnNext: false`, `next()` and `goTo()` never validate.
 | `validateCurrentStep()` | `Promise<FieldErrors \| null>` | Validates the current step's fields, then its `validate`, and stores the errors |
 | `validateAll()` | `Promise<FieldErrors \| null>` | Validates the whole form (minus inactive-step fields) and stores the errors |
 | `submit()` | `Promise<TResult \| null>` | Validates everything, then calls `mutation` with the parsed output; `null` if invalid or if the mutation threw (see `submitError`). Fields that only belong to inactive steps are left out |
-| `hydrate()` | `void` | Loads the saved draft, keeping only fields the flow knows; runs once |
+| `hydrate()` | `Promise<void>` | Loads the saved draft (see [`DraftsConfig`](#draftsconfig)); repeat calls return the same load, or retry after a failure |
+| `restoreDraft()` | `void` | Applies `pendingDraft` (prompt mode) |
+| `discardDraft()` | `Promise<void>` | Drops `pendingDraft` and deletes the saved draft |
+| `flushDraft()` | `Promise<void>` | Saves now instead of waiting for the debounce, e.g. before navigating away |
 | `reset()` | `void` | Clears values, errors, progress and the saved draft |
 
 Validation is async because Standard Schema validators may be async.
@@ -237,47 +247,76 @@ A minimal reactive store. Used internally by `createFormFlow`; exposed for advan
 
 ---
 
-### `createPersistEngine`
+### `DraftsConfig`
 
 ```typescript
-function createPersistEngine(config: PersistConfig): PersistEngine
-```
-
-Creates a `localStorage`-backed persistence engine. Every method does nothing when `localStorage` is unavailable (server rendering, workers, blocked storage). `getBrowserStorage()` returns `localStorage` or `null` under the same rules.
-
----
-
-### `PersistConfig`
-
-```typescript
-interface PersistConfig {
-  key: string
-  debounceMs?: number
+interface DraftsConfig {
+  storage: DraftStorage
+  version?: number // default 1
+  migrate?: (values: Record<string, unknown>, fromVersion: number) => Record<string, unknown> | null
+  restore?: 'auto' | 'prompt' // default 'auto'
+  debounceMs?: number // default 1000
 }
 ```
 
-| Property | Default | Description |
-|----------|---------|-------------|
-| `key` | — | `localStorage` key |
-| `debounceMs` | `1000` | Milliseconds to wait before persisting |
+Pass it as `drafts` to `createFormFlow`. A draft holds the values **and the step the user was on**, so they resume where they left off.
+
+| Property | Description |
+|----------|-------------|
+| `storage` | Where the draft lives: `localStorageDraft({ key })`, `memoryDraft()`, a server via `@epochflow/trpc`, or your own `DraftStorage` |
+| `version` | Bump when the form changes shape. Drafts from another version go through `migrate`, or are deleted without it |
+| `migrate` | Upgrades old values; return `null` to discard the draft |
+| `restore` | `auto` restores as soon as the draft loads. `prompt` keeps it in `pendingDraft` until `restoreDraft()` or `discardDraft()` |
+| `debounceMs` | Wait after the last change before saving |
+
+How saving works:
+
+- Nothing loads until `flow.hydrate()` (the React provider calls it), so server rendering never touches storage.
+- Saving starts only **after** the draft has loaded, so an empty form never overwrites a saved draft. If loading fails, saving stays off; `draftStatus` is `error` and calling `hydrate()` again retries.
+- A save is scheduled when the values or the current step change, not on error or status updates. Saves run in order, so the last change wins.
+- Restoring keeps only fields the flow knows, and falls back to the first step if the saved step no longer exists or is inactive.
+- The draft is deleted after a successful `submit()` and on `reset()`.
 
 ---
 
-### `PersistEngine`
+### `DraftStorage`
 
 ```typescript
-interface PersistEngine {
-  save: (data: unknown) => void
-  load: () => unknown | null
-  clear: () => void
-  connectToStore: <TValues>(store: {
-    getState: () => { values: Partial<TValues> }
-    subscribe: (listener: () => void) => () => void
-  }) => () => void
+interface DraftStorage {
+  load: () => Promise<DraftSnapshot | null>
+  save: (snapshot: DraftSnapshot) => Promise<void>
+  clear: () => Promise<void>
+}
+
+interface DraftSnapshot {
+  version: number
+  step: string
+  values: Record<string, unknown> // may be partial or invalid
+  updatedAt: number // ms since epoch
 }
 ```
 
-Saves, loads and clears draft values. `connectToStore` saves whenever the store's `values` change (not on error or status updates).
+Each storage instance holds one draft, so its key is part of how you create it. Implement this to keep drafts anywhere. `parseDraftSnapshot(raw)` checks untrusted data (from storage or a server) and returns a snapshot or `null`.
+
+---
+
+### `localStorageDraft`
+
+```typescript
+function localStorageDraft(options: { key: string }): DraftStorage
+```
+
+Keeps the draft in `localStorage`. Every method does nothing (and `load` returns `null`) when `localStorage` is unavailable: server rendering, workers, blocked storage. `getBrowserStorage()` returns `localStorage` or `null` under the same rules.
+
+---
+
+### `memoryDraft`
+
+```typescript
+function memoryDraft(initial?: DraftSnapshot | null): DraftStorage & { current: () => DraftSnapshot | null }
+```
+
+Keeps the draft in memory. Useful in tests, and to simulate two devices by giving two flows the same instance.
 
 ---
 
@@ -446,33 +485,34 @@ function StepIndicator() {
 function usePersistedDraft(): UsePersistedDraftReturn
 ```
 
-Opt-in hook for building draft save / restore UI.
+Draft status and actions, for "Saved" indicators and "restore your draft?" prompts. Does nothing unless `drafts` is configured.
 
 ```typescript
 interface UsePersistedDraftReturn {
-  hasDraft: boolean
-  shouldShowRestorePrompt: boolean
-  saveDraft: () => void
+  draftStatus: DraftStatus
+  pendingDraft: DraftSnapshot | null
+  hasPendingDraft: boolean
+  lastSavedAt: number | null
+  draftError: Error | null
   restoreDraft: () => void
-  clearDraft: () => void
+  discardDraft: () => Promise<void>
+  flushDraft: () => Promise<void>
 }
 ```
 
-Only works when `persist` is configured in `createFormFlow`. The store auto-persists on every value change; this hook exposes manual controls, the `hasDraft` flag, and `shouldShowRestorePrompt` (whether to show a restore affordance for the current provider mount—`false` after a successful `restoreDraft`, even when `hasDraft` stays `true`).
-
-**Example:**
+**Example** (with `restore: 'prompt'`):
 
 ```tsx
 function DraftBanner() {
-  const { shouldShowRestorePrompt, restoreDraft, clearDraft } = usePersistedDraft()
+  const { hasPendingDraft, restoreDraft, discardDraft } = usePersistedDraft()
 
-  if (!shouldShowRestorePrompt) return null
+  if (!hasPendingDraft) return null
 
   return (
     <div>
-      <p>Draft found</p>
+      <p>Pick up where you left off?</p>
       <button onClick={restoreDraft}>Restore</button>
-      <button onClick={clearDraft}>Dismiss</button>
+      <button onClick={() => void discardDraft()}>Start fresh</button>
     </div>
   )
 }

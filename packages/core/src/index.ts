@@ -19,8 +19,21 @@ export { createFormFlow } from './createFormFlow'
 export type { FormFlow } from './createFormFlow'
 export { createStore } from './store/createStore'
 export type { Store } from './store/createStore'
-export { createPersistEngine, getBrowserStorage } from './store/persist'
-export type { PersistConfig, PersistEngine } from './store/persist'
+export type {
+  DraftMigration,
+  DraftSnapshot,
+  DraftsConfig,
+  DraftStatus,
+  DraftStorage,
+} from './drafts/types'
+export {
+  getBrowserStorage,
+  localStorageDraft,
+} from './drafts/localStorageDraft'
+export type { LocalStorageDraftOptions } from './drafts/localStorageDraft'
+export { memoryDraft } from './drafts/memoryDraft'
+export type { MemoryDraftStorage } from './drafts/memoryDraft'
+export { parseDraftSnapshot } from './drafts/snapshot'
 export {
   formatIssues,
   standardSchemaAdapter,
