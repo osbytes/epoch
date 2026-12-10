@@ -1,58 +1,67 @@
 /**
- * High-level status of the form flow.
+ * Pure navigation helpers over an ordered list of steps.
+ *
+ * The current step itself lives in the flow's store, so there is a single
+ * source of truth; these functions only answer "where can we go from here".
+ * Each accepts an optional `isActive` predicate so inactive (branched-out)
+ * steps are skipped.
  */
-export type FlowStatus =
-  | 'idle'
-  | 'validating'
-  | 'navigating'
-  | 'submitting'
-  | 'success'
-  | 'error'
+
+function alwaysActive(): boolean {
+  return true
+}
 
 /**
- * Creates a linear navigation state machine for stepping through form pages.
+ * Returns the first active step after `currentStep`.
  *
- * @param steps - Ordered list of step names.
- * @returns A state machine with navigation guards and direct access.
+ * @param steps - Ordered step names.
+ * @param currentStep - The step the user is on.
+ * @param isActive - Whether a step is part of the flow. Defaults to all steps.
+ * @returns The next active step, or `null` at the end or if `currentStep` is unknown.
  */
-export function createStateMachine(steps: string[]) {
-  let currentIndex = 0
-  let status: FlowStatus = 'idle'
+export function getNextStep<TStep extends string>(
+  steps: readonly TStep[],
+  currentStep: TStep,
+  isActive: (stepName: TStep) => boolean = alwaysActive
+): TStep | null {
+  const index = steps.indexOf(currentStep)
+  if (index < 0) return null
+  return steps.slice(index + 1).find(isActive) ?? null
+}
 
-  return {
-    get status() {
-      return status
-    },
-    get currentStep() {
-      return steps[currentIndex] ?? ''
-    },
-    canNext: () => currentIndex < steps.length - 1,
-    canBack: () => currentIndex > 0,
-    canSubmit: () => currentIndex === steps.length - 1,
-    next: () => {
-      if (currentIndex < steps.length - 1) {
-        currentIndex++
-        return steps[currentIndex]
-      }
-      return null
-    },
-    back: () => {
-      if (currentIndex > 0) {
-        currentIndex--
-        return steps[currentIndex]
-      }
-      return null
-    },
-    goTo: (stepName: string) => {
-      const index = steps.indexOf(stepName)
-      if (index >= 0) {
-        currentIndex = index
-        return steps[currentIndex]
-      }
-      return null
-    },
-    setStatus: (newStatus: FlowStatus) => {
-      status = newStatus
-    },
-  }
+/**
+ * Returns the last active step before `currentStep`.
+ *
+ * @param steps - Ordered step names.
+ * @param currentStep - The step the user is on.
+ * @param isActive - Whether a step is part of the flow. Defaults to all steps.
+ * @returns The previous active step, or `null` at the start or if `currentStep` is unknown.
+ */
+export function getPreviousStep<TStep extends string>(
+  steps: readonly TStep[],
+  currentStep: TStep,
+  isActive: (stepName: TStep) => boolean = alwaysActive
+): TStep | null {
+  const index = steps.indexOf(currentStep)
+  if (index <= 0) return null
+  return steps.slice(0, index).reverse().find(isActive) ?? null
+}
+
+/**
+ * Whether no active step comes after `currentStep`.
+ *
+ * @param steps - Ordered step names.
+ * @param currentStep - The step the user is on.
+ * @param isActive - Whether a step is part of the flow. Defaults to all steps.
+ * @returns `true` when `currentStep` is known and nothing active follows it.
+ */
+export function isLastStep<TStep extends string>(
+  steps: readonly TStep[],
+  currentStep: TStep,
+  isActive: (stepName: TStep) => boolean = alwaysActive
+): boolean {
+  return (
+    steps.includes(currentStep) &&
+    getNextStep(steps, currentStep, isActive) === null
+  )
 }

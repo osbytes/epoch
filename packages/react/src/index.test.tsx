@@ -1,13 +1,17 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi } from 'vitest'
+import React, { Profiler } from 'react'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 import { z } from 'zod'
-import { createFormFlow } from '@epochflow/core'
+import { createFormFlow, memoryDraft } from '@epochflow/core'
+import type { DraftsConfig, DraftSnapshot } from '@epochflow/core'
+import { expectTypeOf } from 'vitest'
 import {
   FormFlowProvider,
   useFormFlow,
   useStepFields,
   usePersistedDraft,
 } from './index'
+import type { AnyFormFlow, UseFormFlowReturnOf } from './index'
 
 const TestSchema = z.object({
   firstName: z.string().min(1, 'First name is required'),
@@ -17,19 +21,35 @@ const TestSchema = z.object({
 
 type TestData = z.infer<typeof TestSchema>
 
-function createTestFlow(persistKey?: string) {
-  return createFormFlow<TestData>({
+function createTestFlow(drafts?: DraftsConfig) {
+  return createFormFlow({
     schema: TestSchema,
     steps: {
       personal: ['firstName', 'lastName'],
       contact: ['email'],
     },
-    persist: persistKey ? { key: persistKey } : undefined,
+    drafts,
+  })
+}
+
+type TestFlow = ReturnType<typeof createTestFlow>
+
+/** Renders and waits for the provider's draft load to finish. */
+async function renderAndHydrate(ui: React.ReactElement): Promise<void> {
+  await act(async () => {
+    render(ui)
+  })
+}
+
+/** Clicks and waits for the async work the click starts (validation, saves). */
+async function click(testId: string): Promise<void> {
+  await act(async () => {
+    fireEvent.click(screen.getByTestId(testId))
   })
 }
 
 function TestComponent() {
-  const flow = useFormFlow<TestData>()
+  const flow = useFormFlow<TestFlow>()
 
   return (
     <div>
@@ -75,13 +95,11 @@ describe('FormFlowProvider', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     function BadComponent() {
-      const flow = useFormFlow<TestData>()
+      const flow = useFormFlow<TestFlow>()
       return <div>{flow.currentStep}</div>
     }
 
-    expect(() => render(<BadComponent />)).toThrow(
-      'useFormFlowContext must be used within a FormFlowProvider'
-    )
+    expect(() => render(<BadComponent />)).toThrow('useFormFlow needs a flow')
 
     consoleError.mockRestore()
   })
@@ -103,7 +121,7 @@ describe('useFormFlow', () => {
     expect(screen.getByTestId('can-back')).toHaveTextContent('no')
   })
 
-  it('should update state when next is called', () => {
+  it('should update state when next is called on a valid step', async () => {
     const flow = createTestFlow()
 
     render(
@@ -111,15 +129,20 @@ describe('useFormFlow', () => {
         <TestComponent />
       </FormFlowProvider>
     )
+    act(() => {
+      flow.setValues({ firstName: 'Ada', lastName: 'Lovelace' })
+    })
 
-    fireEvent.click(screen.getByTestId('next-btn'))
+    await click('next-btn')
 
-    expect(screen.getByTestId('current-step')).toHaveTextContent('contact')
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('current-step')).toHaveTextContent('contact')
+    })
     expect(screen.getByTestId('can-next')).toHaveTextContent('no')
     expect(screen.getByTestId('can-back')).toHaveTextContent('yes')
   })
 
-  it('should update state when back is called', () => {
+  it('should stay on an invalid step and show its errors when next is called', async () => {
     const flow = createTestFlow()
 
     render(
@@ -128,13 +151,30 @@ describe('useFormFlow', () => {
       </FormFlowProvider>
     )
 
-    fireEvent.click(screen.getByTestId('next-btn'))
-    fireEvent.click(screen.getByTestId('back-btn'))
+    await click('next-btn')
+
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('errors')).toHaveTextContent('firstName')
+    })
+    expect(screen.getByTestId('current-step')).toHaveTextContent('personal')
+  })
+
+  it('should update state when back is called', async () => {
+    const flow = createTestFlow()
+
+    render(
+      <FormFlowProvider flow={flow}>
+        <TestComponent />
+      </FormFlowProvider>
+    )
+
+    await click('next-btn')
+    await click('back-btn')
 
     expect(screen.getByTestId('current-step')).toHaveTextContent('personal')
   })
 
-  it('should set values and mark dirty', () => {
+  it('should set values and mark dirty', async () => {
     const flow = createTestFlow()
 
     render(
@@ -143,13 +183,13 @@ describe('useFormFlow', () => {
       </FormFlowProvider>
     )
 
-    fireEvent.click(screen.getByTestId('set-values-btn'))
+    await click('set-values-btn')
 
     expect(screen.getByTestId('is-dirty')).toHaveTextContent('dirty')
     expect(screen.getByTestId('values')).toHaveTextContent('"firstName":"John"')
   })
 
-  it('should validate current step and show errors', () => {
+  it('should validate current step and show errors', async () => {
     const flow = createTestFlow()
 
     render(
@@ -158,16 +198,18 @@ describe('useFormFlow', () => {
       </FormFlowProvider>
     )
 
-    fireEvent.click(screen.getByTestId('validate-btn'))
+    await click('validate-btn')
 
-    expect(screen.getByTestId('errors')).toHaveTextContent('firstName')
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('errors')).toHaveTextContent('firstName')
+    })
   })
 })
 
 describe('useStepFields', () => {
   function StepFieldsComponent() {
-    const personal = useStepFields<TestData>('personal')
-    const contact = useStepFields<TestData>('contact')
+    const personal = useStepFields('personal')
+    const contact = useStepFields('contact')
 
     return (
       <div>
@@ -203,189 +245,202 @@ describe('useStepFields', () => {
     expect(screen.getByTestId('contact-fields')).toHaveTextContent('email')
     expect(screen.getByTestId('contact-current')).toHaveTextContent('no')
   })
+
+  it('should report whether a branched step is active', () => {
+    const flow = createFormFlow({
+      schema: TestSchema,
+      steps: {
+        personal: ['firstName', 'lastName'],
+        contact: {
+          fields: ['email'],
+          when: (values) => values.firstName !== 'Solo',
+        },
+      },
+    })
+
+    function ActiveComponent() {
+      const contact = useStepFields('contact')
+      return (
+        <div data-testid="contact-active">
+          {contact.isActive ? 'yes' : 'no'}
+        </div>
+      )
+    }
+
+    render(
+      <FormFlowProvider flow={flow}>
+        <ActiveComponent />
+      </FormFlowProvider>
+    )
+    expect(screen.getByTestId('contact-active')).toHaveTextContent('yes')
+
+    act(() => {
+      flow.setValues({ firstName: 'Solo' })
+    })
+    expect(screen.getByTestId('contact-active')).toHaveTextContent('no')
+  })
 })
 
 describe('usePersistedDraft', () => {
-  class MockStorage implements Storage {
-    private data: Record<string, string> = {}
-
-    get length(): number {
-      return Object.keys(this.data).length
-    }
-
-    getItem(key: string): string | null {
-      return this.data[key] ?? null
-    }
-
-    setItem(key: string, value: string): void {
-      this.data[key] = value
-    }
-
-    removeItem(key: string): void {
-      delete this.data[key]
-    }
-
-    clear(): void {
-      this.data = {}
-    }
-
-    key(index: number): string | null {
-      return Object.keys(this.data)[index] ?? null
-    }
+  const savedDraft: DraftSnapshot = {
+    version: 1,
+    step: 'contact',
+    values: { firstName: 'Saved', lastName: 'User' },
+    updatedAt: 1000,
   }
 
-  beforeEach(() => {
-    globalThis.localStorage = new MockStorage()
-    vi.useFakeTimers()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
   function DraftComponent() {
-    const draft = usePersistedDraft<TestData>()
+    const draft = usePersistedDraft()
+    const { values, currentStep, reset } = useFormFlow<TestFlow>()
 
     return (
       <div>
-        <div data-testid="has-draft">{draft.hasDraft ? 'yes' : 'no'}</div>
-        <div data-testid="show-restore-prompt">
-          {draft.shouldShowRestorePrompt ? 'yes' : 'no'}
+        <div data-testid="draft-status">{draft.draftStatus}</div>
+        <div data-testid="has-pending">
+          {draft.hasPendingDraft ? 'yes' : 'no'}
         </div>
-        <button data-testid="save-draft" onClick={draft.saveDraft}>
-          Save
-        </button>
-        <button data-testid="clear-draft" onClick={draft.clearDraft}>
-          Clear
-        </button>
+        <div data-testid="last-saved">{String(draft.lastSavedAt)}</div>
+        <div data-testid="draft-values">{JSON.stringify(values)}</div>
+        <div data-testid="draft-step">{currentStep}</div>
         <button data-testid="restore-draft" onClick={draft.restoreDraft}>
           Restore
+        </button>
+        <button
+          data-testid="discard-draft"
+          onClick={() => void draft.discardDraft()}
+        >
+          Discard
+        </button>
+        <button data-testid="reset" onClick={reset}>
+          Reset
         </button>
       </div>
     )
   }
 
-  it('should detect existing draft on mount', () => {
-    globalThis.localStorage.setItem(
-      'draft-test',
-      JSON.stringify({ firstName: 'Saved' })
-    )
+  it('should load and restore the draft when the provider mounts', async () => {
+    const flow = createTestFlow({ storage: memoryDraft(savedDraft) })
 
-    const flow = createTestFlow('draft-test')
-
-    render(
+    await renderAndHydrate(
       <FormFlowProvider flow={flow}>
         <DraftComponent />
       </FormFlowProvider>
     )
 
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('yes')
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('yes')
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('draft-status')).toHaveTextContent('ready')
+    })
+    expect(screen.getByTestId('draft-values')).toHaveTextContent(
+      '"firstName":"Saved"'
+    )
+    expect(screen.getByTestId('draft-step')).toHaveTextContent('contact')
   })
 
-  it('should save draft', () => {
-    const flow = createTestFlow('draft-test')
+  it('should wait for restoreDraft in prompt mode', async () => {
+    const flow = createTestFlow({
+      storage: memoryDraft(savedDraft),
+      restore: 'prompt',
+    })
 
-    render(
+    await renderAndHydrate(
       <FormFlowProvider flow={flow}>
         <DraftComponent />
       </FormFlowProvider>
     )
 
-    flow.setValues({ firstName: 'John' })
-    vi.advanceTimersByTime(1000)
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('has-pending')).toHaveTextContent('yes')
+    })
+    expect(screen.getByTestId('draft-values')).toHaveTextContent('{}')
 
-    fireEvent.click(screen.getByTestId('save-draft'))
+    await click('restore-draft')
 
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('yes')
+    expect(screen.getByTestId('has-pending')).toHaveTextContent('no')
+    expect(screen.getByTestId('draft-values')).toHaveTextContent(
+      '"firstName":"Saved"'
+    )
   })
 
-  it('should clear draft', () => {
-    globalThis.localStorage.setItem(
-      'draft-test',
-      JSON.stringify({ firstName: 'Saved' })
-    )
+  it('should delete the draft on discard', async () => {
+    const storage = memoryDraft(savedDraft)
+    const flow = createTestFlow({ storage, restore: 'prompt' })
 
-    const flow = createTestFlow('draft-test')
-
-    render(
+    await renderAndHydrate(
       <FormFlowProvider flow={flow}>
         <DraftComponent />
       </FormFlowProvider>
     )
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('has-pending')).toHaveTextContent('yes')
+    })
 
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('yes')
+    await click('discard-draft')
 
-    fireEvent.click(screen.getByTestId('clear-draft'))
-
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('no')
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('no')
+    expect(storage.current()).toBeNull()
+    expect(screen.getByTestId('has-pending')).toHaveTextContent('no')
   })
 
-  it('should set shouldShowRestorePrompt false after restoreDraft while hasDraft stays true', () => {
-    globalThis.localStorage.setItem(
-      'draft-test',
-      JSON.stringify({ firstName: 'Saved', lastName: 'User', email: 'a@b.co' })
-    )
+  it('should report when the draft was saved', async () => {
+    const storage = memoryDraft()
+    const flow = createTestFlow({ storage, debounceMs: 0 })
 
-    const flow = createTestFlow('draft-test')
-
-    render(
+    await renderAndHydrate(
       <FormFlowProvider flow={flow}>
         <DraftComponent />
       </FormFlowProvider>
     )
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('draft-status')).toHaveTextContent('ready')
+    })
 
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('yes')
+    await act(async () => {
+      flow.setValues({ firstName: 'Ada' })
+      // Let the 0 ms debounce fire, then wait for the save it started.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      await flow.flushDraft()
+    })
 
-    fireEvent.click(screen.getByTestId('restore-draft'))
-
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('yes')
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('no')
+    expect(screen.getByTestId('last-saved')).not.toHaveTextContent('null')
+    expect(storage.current()?.values).toEqual({ firstName: 'Ada' })
   })
 
-  it('should show restore prompt again after clearDraft then saveDraft', () => {
-    globalThis.localStorage.setItem(
-      'draft-test',
-      JSON.stringify({ firstName: 'Saved' })
-    )
+  it('should clear values, step and draft on reset', async () => {
+    const storage = memoryDraft(savedDraft)
+    const flow = createTestFlow({ storage })
 
-    const flow = createTestFlow('draft-test')
-
-    render(
+    await renderAndHydrate(
       <FormFlowProvider flow={flow}>
         <DraftComponent />
       </FormFlowProvider>
     )
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('draft-step')).toHaveTextContent('contact')
+    })
 
-    fireEvent.click(screen.getByTestId('clear-draft'))
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('no')
+    await click('reset')
+    await act(() => flow.flushDraft())
 
-    flow.setValues({ firstName: 'John', lastName: 'Doe', email: 'john@example.com' })
-    fireEvent.click(screen.getByTestId('save-draft'))
-
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('yes')
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('yes')
+    expect(screen.getByTestId('draft-values')).toHaveTextContent('{}')
+    expect(screen.getByTestId('draft-step')).toHaveTextContent('personal')
+    expect(storage.current()).toBeNull()
   })
 
-  it('should return false for hasDraft and restore prompt when no persist config', () => {
-    const flow = createTestFlow()
-
+  it('should stay idle without drafts configured', () => {
     render(
-      <FormFlowProvider flow={flow}>
+      <FormFlowProvider flow={createTestFlow()}>
         <DraftComponent />
       </FormFlowProvider>
     )
 
-    expect(screen.getByTestId('has-draft')).toHaveTextContent('no')
-    expect(screen.getByTestId('show-restore-prompt')).toHaveTextContent('no')
+    expect(screen.getByTestId('draft-status')).toHaveTextContent('idle')
+    expect(screen.getByTestId('has-pending')).toHaveTextContent('no')
   })
 })
 
 describe('hook composition', () => {
   function ComposedComponent() {
-    const flow = useFormFlow<TestData>()
-    const personal = useStepFields<TestData>('personal')
+    const flow = useFormFlow<TestFlow>()
+    const personal = useStepFields('personal')
 
     return (
       <div>
@@ -398,7 +453,7 @@ describe('hook composition', () => {
     )
   }
 
-  it('should work when multiple hooks are used together', () => {
+  it('should work when multiple hooks are used together', async () => {
     const flow = createTestFlow()
 
     render(
@@ -409,17 +464,22 @@ describe('hook composition', () => {
 
     expect(screen.getByTestId('step')).toHaveTextContent('personal')
     expect(screen.getByTestId('fields')).toHaveTextContent('firstName,lastName')
+    act(() => {
+      flow.setValues({ firstName: 'Ada', lastName: 'Lovelace' })
+    })
 
-    fireEvent.click(screen.getByTestId('next'))
+    await click('next')
 
-    expect(screen.getByTestId('step')).toHaveTextContent('contact')
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('step')).toHaveTextContent('contact')
+    })
     expect(screen.getByTestId('fields')).toHaveTextContent('firstName,lastName')
   })
 })
 
 describe('useFormFlow submit', () => {
   function SubmitComponent() {
-    const flow = useFormFlow<TestData>()
+    const flow = useFormFlow<TestFlow>()
 
     return (
       <div>
@@ -453,7 +513,7 @@ describe('useFormFlow submit', () => {
   it('should call mutation and show data on successful submit', async () => {
     const mockMutation = vi.fn().mockResolvedValue({ id: '123' })
 
-    const flow = createFormFlow<TestData>({
+    const flow = createFormFlow({
       schema: TestSchema,
       steps: {
         personal: ['firstName', 'lastName'],
@@ -468,10 +528,8 @@ describe('useFormFlow submit', () => {
       </FormFlowProvider>
     )
 
-    fireEvent.click(screen.getByTestId('set-values-btn'))
-    fireEvent.click(screen.getByTestId('submit-btn'))
-
-    expect(screen.getByTestId('is-submitting')).toHaveTextContent('submitting')
+    await click('set-values-btn')
+    await click('submit-btn')
 
     await vi.waitFor(() => {
       expect(screen.getByTestId('is-submitting')).toHaveTextContent('idle')
@@ -489,7 +547,7 @@ describe('useFormFlow submit', () => {
   it('should show error on failed submit', async () => {
     const mockMutation = vi.fn().mockRejectedValue(new Error('Server error'))
 
-    const flow = createFormFlow<TestData>({
+    const flow = createFormFlow({
       schema: TestSchema,
       steps: {
         personal: ['firstName'],
@@ -503,8 +561,8 @@ describe('useFormFlow submit', () => {
       </FormFlowProvider>
     )
 
-    fireEvent.click(screen.getByTestId('set-values-btn'))
-    fireEvent.click(screen.getByTestId('submit-btn'))
+    await click('set-values-btn')
+    await click('submit-btn')
 
     await vi.waitFor(() => {
       expect(screen.getByTestId('submit-error')).toHaveTextContent(
@@ -517,7 +575,7 @@ describe('useFormFlow submit', () => {
   it('should not submit when validation fails', async () => {
     const mockMutation = vi.fn().mockResolvedValue({ id: '123' })
 
-    const flow = createFormFlow<TestData>({
+    const flow = createFormFlow({
       schema: TestSchema,
       steps: {
         personal: ['firstName'],
@@ -531,11 +589,158 @@ describe('useFormFlow submit', () => {
       </FormFlowProvider>
     )
 
-    fireEvent.click(screen.getByTestId('submit-btn'))
+    await click('submit-btn')
 
     await vi.waitFor(() => {
       expect(mockMutation).not.toHaveBeenCalled()
       expect(screen.getByTestId('is-submitting')).toHaveTextContent('idle')
     })
+  })
+})
+
+describe('useFormFlow typing', () => {
+  it('should type state and actions from typeof flow', () => {
+    type Return = UseFormFlowReturnOf<TestFlow>
+    expectTypeOf<Return['values']>().toEqualTypeOf<Partial<TestData>>()
+    expectTypeOf<Return['currentStep']>().toEqualTypeOf<
+      'personal' | 'contact'
+    >()
+    expectTypeOf<Return['goTo']>()
+      .parameter(0)
+      .toEqualTypeOf<'personal' | 'contact'>()
+    expectTypeOf<Return['setValues']>()
+      .parameter(0)
+      .toEqualTypeOf<Partial<TestData>>()
+  })
+
+  it('should type data from the submit target', () => {
+    const submitFlow = createFormFlow({
+      schema: TestSchema,
+      steps: { all: ['firstName', 'lastName', 'email'] },
+      mutation: async () => ({ id: 1 }),
+    })
+    expect(submitFlow.stepNames).toEqual(['all'])
+    type Return = UseFormFlowReturnOf<typeof submitFlow>
+    expectTypeOf<Return['data']>().toEqualTypeOf<{ id: number } | null>()
+    expectTypeOf<Return['submit']>().returns.resolves.toEqualTypeOf<{
+      id: number
+    } | null>()
+  })
+
+  it('should not accept a values type in place of a flow type', () => {
+    expectTypeOf<TestData>().not.toMatchTypeOf<AnyFormFlow>()
+    expectTypeOf<TestFlow>().toMatchTypeOf<AnyFormFlow>()
+  })
+
+  it('should type useStepFields step names from the flow', () => {
+    expectTypeOf(useStepFields<TestFlow>)
+      .parameter(0)
+      .toEqualTypeOf<'personal' | 'contact'>()
+  })
+})
+
+describe('useFormFlow with a flow argument', () => {
+  it('should work without a provider', () => {
+    const flow = createTestFlow()
+
+    function Standalone() {
+      const { currentStep } = useFormFlow(flow)
+      return <div data-testid="standalone-step">{currentStep}</div>
+    }
+
+    render(<Standalone />)
+
+    expect(screen.getByTestId('standalone-step')).toHaveTextContent('personal')
+  })
+})
+
+describe('useFormFlow with a selector', () => {
+  it('should re-render only when the selected slice changes', () => {
+    const flow = createTestFlow()
+    const onRender = vi.fn()
+
+    function FirstName() {
+      const firstName = useFormFlow(flow, (state) => state.values.firstName)
+      expectTypeOf(firstName).toEqualTypeOf<string | undefined>()
+      return <div data-testid="first-name">{firstName ?? ''}</div>
+    }
+
+    render(
+      <Profiler id="first-name" onRender={onRender}>
+        <FirstName />
+      </Profiler>
+    )
+    const initialRenders = onRender.mock.calls.length
+
+    act(() => {
+      flow.setValues({ lastName: 'Lovelace' })
+    })
+    expect(onRender).toHaveBeenCalledTimes(initialRenders)
+
+    act(() => {
+      flow.setValues({ firstName: 'Ada' })
+    })
+    expect(onRender).toHaveBeenCalledTimes(initialRenders + 1)
+    expect(screen.getByTestId('first-name')).toHaveTextContent('Ada')
+  })
+
+  it('should keep an inline object selector stable when its fields are unchanged', () => {
+    const flow = createTestFlow()
+    const onRender = vi.fn()
+
+    function Progress() {
+      const progress = useFormFlow(flow, (state) => ({
+        step: state.currentStep,
+        visited: state.visitedSteps.length,
+      }))
+      return (
+        <div data-testid="progress">
+          {progress.step}:{progress.visited}
+        </div>
+      )
+    }
+
+    render(
+      <Profiler id="progress" onRender={onRender}>
+        <Progress />
+      </Profiler>
+    )
+    const initialRenders = onRender.mock.calls.length
+
+    act(() => {
+      flow.setValues({ firstName: 'Ada' })
+    })
+
+    expect(onRender).toHaveBeenCalledTimes(initialRenders)
+    expect(screen.getByTestId('progress')).toHaveTextContent('personal:1')
+  })
+})
+
+describe('re-render scope', () => {
+  it('should not re-render useStepFields when only values change', () => {
+    const flow = createTestFlow()
+    const onRender = vi.fn()
+
+    function ContactDot() {
+      const contact = useStepFields<TestFlow>('contact')
+      return (
+        <div data-testid="contact-dot">{contact.isCurrent ? 'on' : 'off'}</div>
+      )
+    }
+
+    render(
+      <FormFlowProvider flow={flow}>
+        <Profiler id="contact-dot" onRender={onRender}>
+          <ContactDot />
+        </Profiler>
+      </FormFlowProvider>
+    )
+    const initialRenders = onRender.mock.calls.length
+
+    act(() => {
+      flow.setValues({ firstName: 'Ada' })
+    })
+
+    expect(onRender).toHaveBeenCalledTimes(initialRenders)
   })
 })

@@ -1,6 +1,6 @@
 # @epochflow/core
 
-> Framework-agnostic state machine + persistence engine for multi-step forms.
+> Framework-agnostic store, navigation, validation and drafts for multi-step forms.
 
 ## Install
 
@@ -20,7 +20,7 @@ Full guides and API reference live in the [repository docs folder](https://githu
 
 | Peer | Versions |
 |------|-----------|
-| Zod | `^3.22.0` |
+| Validator | Any [Standard Schema](https://standardschema.dev): Zod `^3.24` or `^4`, Valibot, ArkType |
 
 ## License
 

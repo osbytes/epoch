@@ -10,16 +10,13 @@ export default defineConfig({
       fileName: (format) => `index.${format === 'es' ? 'js' : 'cjs'}`,
     },
     rollupOptions: {
-      external: [
-        'react',
-        'react-dom',
-        'react-hook-form',
-        '@trpc/client',
-        '@trpc/server',
-        'zod',
-        '@epochflow/core',
-      ],
+      // Peer dependencies, including subpaths such as react/jsx-runtime:
+      // bundling React's JSX runtime would tie elements to one React version.
+      external: [/^react($|\/)/, /^react-dom($|\/)/, '@epochflow/core'],
     },
   },
-  plugins: [react(), dts()],
+  plugins: [
+    react(),
+    dts({ exclude: ['**/*.test.ts', '**/*.test.tsx', 'src/test-setup.ts'] }),
+  ],
 })

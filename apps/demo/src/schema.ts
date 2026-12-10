@@ -10,7 +10,7 @@ export const OnboardingSchema = z.object({
       'Only lowercase letters, numbers, and hyphens are allowed'
     ),
   teamSize: z.enum(['1-5', '6-20', '21-50', '51-100', '100+'], {
-    required_error: 'Please select a team size',
+    error: 'Please select a team size',
   }),
   useCase: z.string().min(1, 'Please select a use case'),
   teammateEmails: z.array(z.string().email('Invalid email address')).optional(),

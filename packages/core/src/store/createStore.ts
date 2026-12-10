@@ -1,30 +1,41 @@
-import type { FlowState } from '../types'
+/**
+ * A minimal reactive store.
+ *
+ * @typeParam TState - Shape of the state object.
+ */
+export interface Store<TState extends object> {
+  /** Returns the current snapshot of the store state. */
+  getState: () => TState
+  /** Merges a partial state update and notifies all subscribers. */
+  setState: (partial: Partial<TState>) => void
+  /** Registers a listener and returns an unsubscribe function. */
+  subscribe: (listener: () => void) => () => void
+}
 
 /**
- * Creates a minimal reactive store for form flow state.
+ * Creates a minimal reactive store.
  *
- * @typeParam T - The shape of the form values.
+ * @typeParam TState - Shape of the state object.
  * @param initialState - The starting state of the store.
  * @returns An object with `getState`, `setState`, and `subscribe` methods.
  */
-export function createStore<T>(initialState: FlowState<T>) {
+export function createStore<TState extends object>(
+  initialState: TState
+): Store<TState> {
   let state = { ...initialState }
   const listeners = new Set<() => void>()
 
-  const notify = () => listeners.forEach((fn) => fn())
-
   return {
-    /** Returns the current snapshot of the store state. */
     getState: () => state,
-    /** Merges a partial state update and notifies all subscribers. */
-    setState: (partial: Partial<FlowState<T>>) => {
+    setState: (partial) => {
       state = { ...state, ...partial }
-      notify()
+      listeners.forEach((listener) => listener())
     },
-    /** Registers a listener and returns an unsubscribe function. */
-    subscribe: (listener: () => void) => {
+    subscribe: (listener) => {
       listeners.add(listener)
-      return () => listeners.delete(listener)
+      return () => {
+        listeners.delete(listener)
+      }
     },
   }
 }

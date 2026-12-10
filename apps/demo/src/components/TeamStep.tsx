@@ -1,32 +1,42 @@
 import { useCallback } from 'react'
 import { useFormFlow } from '@epochflow/react'
 import type { OnboardingData } from '../schema'
+import type { OnboardingFlow } from '../flow'
 
-const TEAM_SIZE_OPTIONS = ['1-5', '6-20', '21-50', '51-100', '100+'] as const
+const TEAM_SIZE_OPTIONS: readonly OnboardingData['teamSize'][] = [
+  '1-5',
+  '6-20',
+  '21-50',
+  '51-100',
+  '100+',
+]
 
-const USE_CASE_OPTIONS = [
+const USE_CASE_OPTIONS: readonly string[] = [
   'Project Management',
   'Software Development',
   'Sales & CRM',
   'Marketing',
   'Design & Creative',
   'Other',
-] as const
+]
+
+function isTeamSize(value: string): value is OnboardingData['teamSize'] {
+  return TEAM_SIZE_OPTIONS.some((option) => option === value)
+}
 
 export function TeamStep(): JSX.Element {
-  const { values, errors, setValues, validateCurrentStep, next, back } =
-    useFormFlow<OnboardingData>()
+  const { values, errors, setValues, next, back } =
+    useFormFlow<OnboardingFlow>()
 
   const handleNext = useCallback((): void => {
-    const stepErrors = validateCurrentStep()
-    if (stepErrors === null) {
-      next()
-    }
-  }, [validateCurrentStep, next])
+    // next() validates the current step and only moves on when it passes.
+    void next()
+  }, [next])
 
   const updateTeamSize = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>): void => {
-      setValues({ teamSize: event.target.value })
+      const selected = event.target.value
+      setValues({ teamSize: isTeamSize(selected) ? selected : undefined })
     },
     [setValues]
   )

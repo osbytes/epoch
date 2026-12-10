@@ -2,10 +2,18 @@
   "$schema": "https://unpkg.com/@changesets/config@3.1.4/schema.json",
   "changelog": "@changesets/cli/changelog",
   "commit": false,
-  "fixed": [],
+  "fixed": [
+    [
+      "@epochflow/core",
+      "@epochflow/react",
+      "@epochflow/trpc"
+    ]
+  ],
   "linked": [],
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": ["@epochflow/demo"]
+  "ignore": [
+    "@epochflow/demo"
+  ]
 }

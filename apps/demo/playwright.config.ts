@@ -1,5 +1,10 @@
 import { defineConfig, devices } from '@playwright/test'
 
+// Set PLAYWRIGHT_CHANNEL=chrome or msedge to run against an installed
+// browser instead of the one `playwright install` downloads.
+const browserChannel = process.env['PLAYWRIGHT_CHANNEL']
+const channelOption = browserChannel ? { channel: browserChannel } : {}
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
@@ -14,11 +19,11 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: { ...devices['Desktop Chrome'], ...channelOption },
     },
     {
       name: 'Mobile Chrome',
-      use: { ...devices['Pixel 5'] },
+      use: { ...devices['Pixel 5'], ...channelOption },
     },
   ],
   webServer: {

@@ -1,98 +1,108 @@
-import { useCallback, useSyncExternalStore } from 'react'
-import { useFormFlowContext } from './FormFlowProvider'
+import { useCallback } from 'react'
+import type {
+  FieldErrors,
+  FieldKey,
+  FlowState,
+  FormFlow,
+  GoToOptions,
+  NavigationResult,
+} from '@epochflow/core'
+import { isFormFlow, useProvidedFlow } from './FormFlowProvider'
+import type {
+  AnyFormFlow,
+  FlowResult,
+  FlowStateOf,
+  FlowStep,
+  FlowValues,
+} from './flowTypes'
+import { useStoreSelector } from './useStoreSelector'
 
 /**
- * Return type of the {@link useFormFlow} hook.
+ * Return type of the {@link useFormFlow} hook: the flow's state plus its actions.
  *
- * @typeParam T - The inferred type of the form schema.
+ * @typeParam TValues - The form values type.
+ * @typeParam TStep - The step-name union.
+ * @typeParam TResult - What submit resolves with.
  */
-export interface UseFormFlowReturn<T> {
-  /** Partial form values collected so far. */
-  values: Partial<T>
-  /** Validation errors keyed by field name. */
-  errors: Record<string, string[]>
-  /** Name of the currently active step. */
-  currentStep: string
-  /** List of steps the user has already visited. */
-  visitedSteps: string[]
-  /** Whether any field has been modified since initialization. */
-  isDirty: boolean
-  /** Whether the form is currently submitting. */
-  isSubmitting: boolean
-  /** Whether the current step is being validated. */
-  isValidating: boolean
-  /** Error thrown during the last submit attempt, if any. */
-  submitError: Error | null
-  /** Response data returned from a successful mutation. */
-  data: unknown | null
-  /** Advances to the next step. */
-  next: () => string | null
-  /** Goes back to the previous step. */
-  back: () => string | null
-  /** Jumps directly to a named step. */
-  goTo: (stepName: string) => string | null
-  /** Whether the user can advance to the next step. */
+export interface UseFormFlowReturn<
+  TValues = Record<string, unknown>,
+  TStep extends string = string,
+  TResult = unknown,
+> extends FlowState<TValues, TStep, TResult> {
+  /** Validates the current step, then moves to the next active step. */
+  next: () => Promise<NavigationResult<TValues, TStep>>
+  /** Goes back to the previous active step. */
+  back: () => TStep | null
+  /** Jumps to a step, validating the steps before it when jumping forward. */
+  goTo: (
+    stepName: TStep,
+    options?: GoToOptions
+  ) => Promise<NavigationResult<TValues, TStep>>
+  /** Whether there is an active step after the current one. */
   canNext: boolean
-  /** Whether the user can go back to the previous step. */
+  /** Whether there is an active step before the current one. */
   canBack: boolean
-  /** Whether the user is on the final step and can submit. */
+  /** Whether the user is on the last active step and can submit. */
   canSubmit: boolean
   /** Merges new values into the existing form state. */
-  setValues: (values: Record<string, unknown>) => void
+  setValues: (values: Partial<TValues>) => void
+  /** Sets a single field. */
+  setValue: <TField extends FieldKey<TValues>>(
+    field: TField,
+    value: TValues[TField]
+  ) => void
   /** Validates fields for the current step only. */
-  validateCurrentStep: () => Record<string, string[]> | null
-  /** Validates the entire form payload. */
-  validateAll: () => Record<string, string[]> | null
-  /** Validates all fields and calls the configured mutation if valid. */
-  submit: () => Promise<unknown | null>
+  validateCurrentStep: () => Promise<FieldErrors<TValues> | null>
+  /** Validates the entire form. */
+  validateAll: () => Promise<FieldErrors<TValues> | null>
+  /** Validates all fields and submits if valid; resolves with the result or `null`. */
+  submit: () => Promise<TResult | null>
+  /** Clears values, errors, progress and the saved draft. */
+  reset: () => void
 }
 
-/**
- * Primary React hook for consuming a form flow.
- *
- * Returns the current state, navigation helpers, validation, and submit
- * bound to the nearest {@link FormFlowProvider}.
- *
- * @typeParam T - The inferred type of the form schema.
- * @returns Reactive form flow state and actions.
- */
-export function useFormFlow<T>(): UseFormFlowReturn<T> {
-  const flow = useFormFlowContext<T>()
+/** {@link UseFormFlowReturn} for a flow type: `UseFormFlowReturnOf<typeof flow>`. */
+export type UseFormFlowReturnOf<TFlow> = UseFormFlowReturn<
+  FlowValues<TFlow>,
+  FlowStep<TFlow>,
+  FlowResult<TFlow>
+>
 
-  const state = useSyncExternalStore(
-    flow.store.subscribe,
-    flow.store.getState,
-    flow.store.getState
-  )
+type FlowActions<TValues, TStep extends string, TResult> = Omit<
+  UseFormFlowReturn<TValues, TStep, TResult>,
+  keyof FlowState
+>
 
+function selectState(state: FlowState): FlowState | null {
+  return state
+}
+
+function selectNothing(): null {
+  return null
+}
+
+function useFlowActions<TValues, TOutput, TStep extends string, TResult>(
+  flow: FormFlow<TValues, TOutput, TStep, TResult>
+): FlowActions<TValues, TStep, TResult> {
   const next = useCallback(() => flow.next(), [flow])
   const back = useCallback(() => flow.back(), [flow])
-  const goTo = useCallback((stepName: string) => flow.goTo(stepName), [flow])
-
-  const setValues = useCallback(
-    (values: Record<string, unknown>) => flow.setValues(values),
+  const goTo = useCallback(
+    (stepName: TStep, options?: GoToOptions) => flow.goTo(stepName, options),
     [flow]
   )
-
+  const setValues = useCallback(
+    (values: Partial<TValues>) => flow.setValues(values),
+    [flow]
+  )
   const validateCurrentStep = useCallback(
     () => flow.validateCurrentStep(),
     [flow]
   )
-
   const validateAll = useCallback(() => flow.validateAll(), [flow])
-
   const submit = useCallback(() => flow.submit(), [flow])
+  const reset = useCallback(() => flow.reset(), [flow])
 
   return {
-    values: state.values,
-    errors: state.errors,
-    currentStep: state.currentStep,
-    visitedSteps: state.visitedSteps,
-    isDirty: state.isDirty,
-    isSubmitting: state.isSubmitting,
-    isValidating: state.isValidating,
-    submitError: state.submitError,
-    data: state.data,
     next,
     back,
     goTo,
@@ -100,8 +110,59 @@ export function useFormFlow<T>(): UseFormFlowReturn<T> {
     canBack: flow.canBack(),
     canSubmit: flow.canSubmit(),
     setValues,
+    setValue: flow.setValue,
     validateCurrentStep,
     validateAll,
     submit,
+    reset,
   }
+}
+
+/**
+ * Primary React hook for a form flow.
+ *
+ * - `useFormFlow<typeof flow>()` reads the flow from the nearest
+ *   {@link FormFlowProvider}, typed from the flow.
+ * - `useFormFlow(flow)` uses the flow you pass; no provider needed.
+ * - `useFormFlow(flow, selector)` returns only the selected slice and
+ *   re-renders only when it changes (shallow equality).
+ *
+ * @param flow - Optional flow; defaults to the provided one.
+ * @param selector - Optional function picking a slice of the state.
+ * @returns State and actions, or the selected slice.
+ * @throws If no flow is passed and there is no provider.
+ */
+export function useFormFlow<
+  TFlow extends AnyFormFlow = FormFlow,
+>(): UseFormFlowReturnOf<TFlow>
+export function useFormFlow<TFlow extends AnyFormFlow>(
+  flow: TFlow
+): UseFormFlowReturnOf<TFlow>
+export function useFormFlow<TFlow extends AnyFormFlow, TSelected>(
+  flow: TFlow,
+  selector: (state: FlowStateOf<TFlow>) => TSelected
+): TSelected
+export function useFormFlow(
+  flow?: AnyFormFlow,
+  selector?: (state: FlowState) => unknown
+): unknown {
+  const provided = useProvidedFlow()
+  const activeFlow = flow ?? provided
+  if (
+    !isFormFlow<Record<string, unknown>, unknown, string, unknown>(activeFlow)
+  ) {
+    throw new Error(
+      'useFormFlow needs a flow: pass one, or use it within a FormFlowProvider'
+    )
+  }
+  // Both subscriptions always run (hooks can't be conditional); the unused
+  // one selects a constant, so it never triggers a re-render.
+  const state = useStoreSelector(
+    activeFlow.store,
+    selector === undefined ? selectState : selectNothing
+  )
+  const selected = useStoreSelector(activeFlow.store, selector ?? selectNothing)
+  const actions = useFlowActions(activeFlow)
+  if (selector !== undefined || state === null) return selected
+  return { ...state, ...actions }
 }

@@ -7,7 +7,7 @@
 ## Design Principles
 
 1. **Headless** — No UI opinions. Epoch Flow is data + logic only.
-2. **Framework-agnostic core** — The state machine, store, and validation run in vanilla JS.
+2. **Framework-agnostic core** — The store, navigation, validation and drafts are plain TypeScript.
 3. **Composable** — Works with React Hook Form, Zod, and tRPC without replacing them.
 4. **Type-safe end-to-end** — Your Zod schema type flows through every layer.
 
@@ -30,14 +30,14 @@
 ┌─────────▼───────────────────────────────┐
 │         @epochflow/core                     │
 │  ┌──────────────┐  ┌─────────────────┐  │
-│  │ createStore  │  │ createStateMachine│ │
-│  │ (observable) │  │ (navigation)     │  │
+│  │ createStore  │  │ navigation helpers│ │
+│  │ (observable) │  │ (pure functions) │  │
 │  └───────┬──────┘  └────────┬────────┘  │
 │          │                  │            │
 │  ┌───────▼──────────────────▼────────┐  │
 │  │         createFormFlow            │  │
 │  │  ┌─────────┐    ┌──────────────┐ │  │
-│  │  │ zodAdapter│   │persistEngine │ │  │
+│  │  │ validator│    │ drafts       │ │  │
 │  │  └─────────┘    └──────────────┘ │  │
 │  └───────────────────────────────────┘  │
 └─────────────────────────────────────────┘
@@ -76,81 +76,58 @@ function createStore<T>(initialState: FlowState<T>) {
 
 ---
 
-## The State Machine (`createStateMachine`)
+## Navigation (`getNextStep`, `getPreviousStep`, `isLastStep`)
 
-Manages linear step progression with guards.
+The current step lives in one place: `store.currentStep`. Navigation is a set of pure functions over the ordered step list that answer "where can we go from here":
 
 ```typescript
-function createStateMachine(steps: string[]) {
-  let currentIndex = 0
-
-  return {
-    get currentStep() { return steps[currentIndex] ?? '' },
-    canNext: () => currentIndex < steps.length - 1,
-    canBack: () => currentIndex > 0,
-    canSubmit: () => currentIndex === steps.length - 1,
-    next: () => { /* advance if possible */ },
-    back: () => { /* retreat if possible */ },
-    goTo: (name) => { /* jump to named step */ },
-  }
-}
+getNextStep(stepNames, 'workspace')     // 'team'
+getPreviousStep(stepNames, 'workspace') // null
+isLastStep(stepNames, 'review')         // true
 ```
 
-**Design decision:** Linear by default. Non-linear navigation is supported via `goTo()`, but the state machine doesn't track a graph of allowed transitions. This keeps v1 simple while covering 90% of form wizards.
+**Why not a stateful machine?** An earlier version kept its own step index next to the store's `currentStep`, and the two could drift apart. With one source of truth, restoring a draft or resetting the form is just a store update.
 
 ---
 
-## Validation (`zodAdapter`)
+## Validation (`standardSchemaAdapter`)
+
+The schema can be anything that implements [Standard Schema](https://standardschema.dev) (Zod 3.24+ and 4, Valibot, ArkType, ...). Core copies the spec's types instead of importing a validator, so it has no runtime dependencies.
 
 ### Per-Step Validation
 
 When `validateCurrentStep()` is called:
 
 1. Look up the fields for `currentStep` from `config.steps`.
-2. If the schema is a `ZodObject`, create a `.pick()` schema with only those fields.
-3. Run `.safeParse()` against current values.
-4. Return formatted errors or `null`.
+2. Run the **whole** schema against the current values (awaiting it, since validators may be async).
+3. Keep only the issues whose first path segment is one of the step's fields.
+4. Store and return those errors, or `null`.
 
-```typescript
-const stepSchema = schema.pick({ workspaceName: true, urlSlug: true })
-const result = stepSchema.safeParse(values)
-```
-
-**Why `.pick()`?**
-
-- It preserves Zod's full validation logic (custom refinements, transforms, etc.) for just the visible fields.
-- It naturally handles optionality — if a step has no required fields, `.pick()` still validates whatever is present.
+**Why the whole schema instead of `.pick()`?** Picking only works for object schemas from one library. Filtering issues works with every Standard Schema validator. The trade-off: object-level refinements (`.refine` on the whole object) only run once every field is valid, so they surface at submit time.
 
 ### Full Validation
 
-`validateAll()` and `submit()` run `.safeParse()` against the **entire** schema. This catches cross-field validations (e.g., "if country is US, state is required") that step-level validation might miss.
+`validateAll()` and `submit()` validate the **entire** schema. This catches cross-field rules (e.g., "if country is US, state is required") that step-level validation can miss. Issues without a path go under `_form`.
 
 ---
 
-## Persistence (`createPersistEngine`)
+## Drafts (`createDraftController`)
+
+A draft is a `DraftSnapshot`: the values, the step the user was on, a format `version` and `updatedAt`. Drafts go through a `DraftStorage` with async `load`, `save` and `clear`, so the same engine works with `localStorage`, memory, or a server.
 
 ### How It Works
 
-1. **Load** on initialization — reads `localStorage` and hydrates `initialState.values`.
-2. **Auto-save** via store subscription — every `setState` triggers a debounced write.
-3. **Clear** on successful submit — removes the draft so users don't see stale data on return.
+1. **Load** on `flow.hydrate()`, never at creation, so server rendering never touches storage. `FormFlowProvider` calls it in an effect. Status is `hydrating` / `draftStatus: 'loading'` meanwhile.
+2. **Upgrade or discard**: a draft from another `version` goes through `migrate`, or is deleted.
+3. **Restore**: known fields only, and the saved step if it still exists and is active. In `prompt` mode the snapshot waits in `pendingDraft` instead.
+4. **Save**: a store subscription schedules a debounced save when the values or the current step change (compared by reference, so error and status updates don't trigger writes). Saves are queued so the last change wins.
+5. **Clear** on successful submit and on `reset()`.
 
-```typescript
-const engine = createPersistEngine({ key: 'draft', debounceMs: 1000 })
+**Why does saving wait for the load?** Otherwise the empty form on a new device would overwrite the draft saved on another one before it loaded. For the same reason, a failed load leaves saving off until `hydrate()` succeeds.
 
-// Auto-wire to store
-engine.connectToStore(store)
-```
+**Why debounce?** It avoids a write (or a request) per keystroke. The default is 1s; `flushDraft()` saves immediately when you need it.
 
-**Why debounce?**
-
-- Prevents excessive `localStorage` writes on every keystroke.
-- Default 1s is a good balance between durability and performance.
-
-**Serialization:**
-
-- Uses `JSON.stringify` / `JSON.parse`.
-- Dates are serialized as ISO strings — document this caveat if your schema uses `z.date()`.
+**Serialization:** drafts are plain JSON. Dates become ISO strings, so keep that in mind if your schema uses dates.
 
 ---
 
@@ -173,14 +150,22 @@ This is the official React pattern for external stores. It:
 - Prevents tearing during rapid updates.
 - Works in SSR (server snapshot = client snapshot in our case).
 
+### Selectors
+
+Hooks subscribe through a small `useStoreSelector`: it caches the last selection per state and selector, and keeps the previous reference when the new slice is shallowly equal, so `useSyncExternalStore` sees a stable snapshot and skips the re-render. `useFormFlow(flow, selector)`, `useStepFields` and `usePersistedDraft` use it, so a step indicator doesn't re-render on every keystroke. The full `useFormFlow()` subscribes to the whole state.
+
+### Typing from the flow
+
+The hooks take the flow's type (`typeof flow`) and read the values, step and result types out of it with `infer`. The type argument is constrained to an `AnyFormFlow` shape with only covariant members, so any flow fits and a plain values type is rejected.
+
 ### Why Not Context + `useReducer`?
 
 - Context re-renders all consumers on every change. With `useSyncExternalStore`, only components calling the hook re-render.
 - The store is framework-agnostic — future Vue/Svelte adapters can reuse the same core.
 
-### Draft restore UI (`usePersistedDraft`)
+### Draft UI (`usePersistedDraft`)
 
-`usePersistedDraft` reports `hasDraft` when storage holds a snapshot, and `shouldShowRestorePrompt` for whether to show a restore affordance on the current `FormFlowProvider` mount. Calling `restoreDraft()` keeps `hasDraft` true (the snapshot remains) but clears the prompt until the draft is cleared and saved again or the provider remounts—so apps do not need parallel visibility state for the common “restore once per visit” pattern.
+`usePersistedDraft` exposes the draft fields from state (`draftStatus`, `pendingDraft`, `lastSavedAt`, `draftError`) plus `restoreDraft`, `discardDraft` and `flushDraft`. With `restore: 'prompt'`, show a banner while `hasPendingDraft` is true; restoring or discarding clears it.
 
 ---
 
@@ -194,14 +179,28 @@ epoch/
 │   │   ├── navigation/
 │   │   ├── validation/
 │   │   └── types.ts
-│   └── react/         # Only React dependency
-│       ├── FormFlowProvider.tsx
-│       ├── useFormFlow.ts
-│       ├── useStepFields.ts
-│       └── usePersistedDraft.ts
+│   ├── react/         # Only React dependency
+│   │   ├── FormFlowProvider.tsx
+│   │   ├── useFormFlow.ts
+│   │   ├── useStepFields.ts
+│   │   └── usePersistedDraft.ts
+│   └── trpc/          # Only tRPC dependency (types only at runtime)
+│       ├── createDraftRouter.ts
+│       ├── trpcDraftStorage.ts
+│       └── memoryDraftStore.ts
 ```
 
-**Rule:** `core` never imports from `react`. `react` only imports types and `core` exports. No circular dependencies.
+**Rule:** `core` never imports from `react` or `trpc`. `react` and `trpc` only import `core` exports. No circular dependencies.
+
+---
+
+## tRPC (`submitTo`, `@epochflow/trpc`)
+
+**Submitting.** `submitTo` accepts anything with `mutate(input)` or `mutateAsync(input)`, so core needs no tRPC import and the types still flow: the schema's output must fit the procedure's input, and `data` takes the procedure's output type. A tRPC client procedure is a proxy that returns a function for any property, so core picks `mutateAsync` only when the target owns it (a React Query result) and calls `mutate` otherwise.
+
+**Server drafts.** `createDraftRouter` builds `load`, `save` and `clear` on the procedure you pass, so your auth middleware runs first and the store receives its context. It is generic over the procedure's context, so the store's `ctx` is typed. Inputs are checked by plain parser functions (no validator dependency), drafts may be partial or invalid, and a size limit applies. `save` keeps the draft with the newest `updatedAt`, so a slow request from one device can't overwrite a newer save from another. The package has no runtime tRPC import; `@trpc/server` is a peer dependency for types.
+
+**Client.** `trpcDraftStorage(trpc.drafts, { flowId })` adapts the procedures to the async `DraftStorage` interface, so the draft engine is the same for `localStorage` and the server.
 
 ---
 
@@ -220,21 +219,19 @@ Subscribers notified (useSyncExternalStore)
     ↓
 React re-renders component with new values
     ↓
-Persist engine debounce-saves to localStorage
+Draft controller debounce-saves values and step to the draft storage
 ```
 
 ### User Clicks Next
 
 ```
-Button onClick calls validateCurrentStep()
+Button onClick awaits validateCurrentStep()
     ↓
-Validator picks fields for current step
-    ↓
-Zod .safeParse() runs
+Whole schema validates; issues filtered to the current step's fields
     ↓
 If errors: store.errors updated, component shows errors
     ↓
-If valid: stateMachine.next() → new step name
+If valid: next() → getNextStep() picks the new step name
     ↓
 Store.currentStep updated
     ↓
@@ -246,17 +243,17 @@ Component re-renders with new step
 ```
 Button onClick calls submit()
     ↓
-validateAll() runs full Zod schema
+Full schema validates (status: 'validating')
     ↓
 If errors: store.errors updated, return null
     ↓
-If valid: store.isSubmitting = true
+If valid: status = 'submitting'
     ↓
-mutation(config.values) called with typed payload
+mutation(parsedOutput) called with the schema's typed output
     ↓
-On success: store.data = result, clear persist, return result
+On success: status = 'success', store.data = result, clear the draft, return result
     ↓
-On error: store.submitError = error, return null
+On error: status = 'error', store.submitError = error, return null
 ```
 
 ---
@@ -264,8 +261,7 @@ On error: store.submitError = error, return null
 ## Future Architecture Directions
 
 - **URL sync** — Sync `currentStep` to `?step=workspace` for back-button support.
-- **Branching steps** — DAG instead of linear array for conditional flows.
-- **Server-side rendering** — Hydrate drafts from cookies instead of localStorage.
+- **Server-side rendering** — Load the server draft during SSR and pass it to the flow, so the first paint already shows it.
 - **Vue / Svelte adapters** — Reuse `core` with framework-specific bindings.
 
 ---
@@ -274,8 +270,9 @@ On error: store.submitError = error, return null
 
 | Package | Approximate Size (gzipped) |
 |---------|---------------------------|
-| `@epochflow/core` | ~1.7 KB |
-| `@epochflow/react` | ~7 KB |
-| **Total** | **~9 KB** |
+| `@epochflow/core` | ~3.8 KB |
+| `@epochflow/react` | ~1.3 KB |
+| `@epochflow/trpc` | ~1.1 KB |
+| **Core + React** | **~5 KB** |
 
-These are rough estimates from the build output. The core stays small because it has zero runtime dependencies.
+Measured with `gzip` on each package's `dist/index.js`. None of the packages has runtime dependencies besides `@epochflow/core`; React, its JSX runtime and tRPC are peer dependencies and are never bundled.

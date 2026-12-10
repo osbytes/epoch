@@ -1,12 +1,14 @@
 import { test, expect } from '@playwright/test'
+import {
+  completeTeamStep,
+  completeWorkspaceStep,
+  createDemoUser,
+  openWizard,
+} from './helpers'
 
 test.describe('SaaS Onboarding Wizard', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/')
-    await page.evaluate(() => {
-      localStorage.clear()
-    })
-    await page.reload()
+    await openWizard(page, createDemoUser())
   })
 
   test('should render the first step', async ({ page }) => {
@@ -23,30 +25,31 @@ test.describe('SaaS Onboarding Wizard', () => {
     await expect(page.getByTestId('url-slug-error')).toBeVisible()
   })
 
+  test('should check the URL slug on the server', async ({ page }) => {
+    await page.getByTestId('workspace-name-input').fill('Admin Corp')
+    await page.getByTestId('url-slug-input').fill('admin')
+    await page.getByTestId('next-button').click()
+
+    await expect(page.getByTestId('url-slug-error')).toHaveText(
+      'That URL is already taken'
+    )
+    await expect(page.getByTestId('workspace-name-input')).toBeVisible()
+  })
+
   test('should navigate through all steps and submit successfully', async ({
     page,
   }) => {
-    // Step 1: Workspace
-    await page.getByTestId('workspace-name-input').fill('Acme Inc')
-    await page.getByTestId('url-slug-input').fill('acme-inc')
-    await page.getByTestId('next-button').click()
+    await completeWorkspaceStep(page)
+    await completeTeamStep(page)
 
-    // Step 2: Team
-    await expect(page.getByTestId('team-size-select')).toBeVisible()
-    await page.getByTestId('team-size-select').selectOption('6-20')
-    await page
-      .getByTestId('use-case-select')
-      .selectOption('Software Development')
-    await page.getByTestId('next-button').click()
-
-    // Step 3: Invite
+    // Invite
     await expect(page.getByTestId('teammate-email-input-0')).toBeVisible()
     await page
       .getByTestId('teammate-email-input-0')
       .fill('teammate@example.com')
     await page.getByTestId('next-button').click()
 
-    // Step 4: Review
+    // Review
     await expect(page.getByTestId('submit-button')).toBeVisible()
     await expect(page.getByText('Acme Inc')).toBeVisible()
     await expect(page.getByText('app.com/acme-inc')).toBeVisible()
@@ -54,97 +57,69 @@ test.describe('SaaS Onboarding Wizard', () => {
     await expect(page.getByText('Software Development')).toBeVisible()
     await expect(page.getByText('teammate@example.com')).toBeVisible()
 
-    // Submit
+    // Submit through the tRPC mutation
     await page.getByTestId('submit-button').click()
     await expect(page.getByTestId('submit-button')).toBeDisabled()
     await expect(page.getByText('Creating workspace...')).toBeVisible()
 
-    // Success screen
     await expect(page.getByText('Workspace created!')).toBeVisible()
-    await expect(page.getByTestId('reset-button')).toBeVisible()
+    await expect(page.getByText(/ws_[a-z0-9]+/)).toBeVisible()
+
+    // Start over clears the form without a page reload
+    await page.getByTestId('reset-button').click()
+    await expect(page.getByTestId('workspace-name-input')).toHaveValue('')
   })
 
   test('should navigate back to previous steps', async ({ page }) => {
-    // Step 1
-    await page.getByTestId('workspace-name-input').fill('Acme Inc')
-    await page.getByTestId('url-slug-input').fill('acme-inc')
-    await page.getByTestId('next-button').click()
+    await completeWorkspaceStep(page)
+    await completeTeamStep(page)
+    await expect(page.getByTestId('teammate-email-input-0')).toBeVisible()
 
-    // Step 2
-    await page.getByTestId('team-size-select').selectOption('6-20')
-    await page
-      .getByTestId('use-case-select')
-      .selectOption('Software Development')
-    await page.getByTestId('next-button').click()
-
-    // Step 3 - go back to step 2
     await page.getByTestId('back-button').click()
-    await expect(page.getByTestId('team-size-select')).toBeVisible()
     await expect(page.getByTestId('team-size-select')).toHaveValue('6-20')
 
-    // Go back to step 1
     await page.getByTestId('back-button').click()
-    await expect(page.getByTestId('workspace-name-input')).toBeVisible()
     await expect(page.getByTestId('workspace-name-input')).toHaveValue(
       'Acme Inc'
     )
   })
 
-  test('should persist draft and restore after refresh', async ({ page }) => {
-    // Fill step 1
-    await page.getByTestId('workspace-name-input').fill('Persisted Workspace')
-    await page.getByTestId('url-slug-input').fill('persisted')
-    await page.getByTestId('next-button').click()
+  test('should skip the invite step for teams of 1-5', async ({ page }) => {
+    await completeWorkspaceStep(page, 'Solo Workspace', 'solo')
+    await expect(page.getByTestId('step-indicator-invite')).toBeVisible()
 
-    // Fill step 2
-    await page.getByTestId('team-size-select').selectOption('21-50')
-    await page.getByTestId('use-case-select').selectOption('Marketing')
+    await completeTeamStep(page, '1-5', 'Other')
 
-    // Wait for persistence debounce (800ms + buffer)
-    await page.waitForTimeout(1200)
+    // Straight to review; the invite step is gone from the indicator
+    await expect(page.getByTestId('submit-button')).toBeVisible()
+    await expect(page.getByTestId('step-indicator-invite')).toHaveCount(0)
+    await expect(page.getByText('No teammates invited yet')).toBeVisible()
 
-    // Refresh
-    await page.reload()
-
-    // Draft banner should appear
-    await expect(page.getByTestId('draft-banner')).toBeVisible()
-    await page.getByTestId('restore-draft-button').click()
-
-    // Values should be restored
-    await expect(page.getByTestId('workspace-name-input')).toHaveValue(
-      'Persisted Workspace'
-    )
-    await expect(page.getByTestId('url-slug-input')).toHaveValue('persisted')
-    await page.getByTestId('next-button').click()
-    await expect(page.getByTestId('team-size-select')).toHaveValue('21-50')
-    await expect(page.getByTestId('use-case-select')).toHaveValue('Marketing')
+    // Back skips it too
+    await page.getByTestId('back-button').click()
+    await expect(page.getByTestId('team-size-select')).toHaveValue('1-5')
   })
 
-  test('should allow skipping invite step with no teammates', async ({
+  test('should not let the step indicator skip unfinished steps', async ({
     page,
   }) => {
-    // Step 1
-    await page.getByTestId('workspace-name-input').fill('Solo Workspace')
-    await page.getByTestId('url-slug-input').fill('solo')
-    await page.getByTestId('next-button').click()
+    await page.getByTestId('step-indicator-review').click()
 
-    // Step 2
-    await page.getByTestId('team-size-select').selectOption('1-5')
-    await page.getByTestId('use-case-select').selectOption('Other')
-    await page.getByTestId('next-button').click()
+    await expect(page.getByTestId('workspace-name-error')).toBeVisible()
+    await expect(page.getByTestId('submit-button')).toHaveCount(0)
 
-    // Step 3 - skip adding emails
-    await page.getByTestId('next-button').click()
+    await page.getByTestId('workspace-name-input').fill('Acme Inc')
+    await page.getByTestId('url-slug-input').fill('acme-inc')
+    await page.getByTestId('step-indicator-team').click()
 
-    // Step 4 - review should show no teammates
-    await expect(page.getByText('No teammates invited yet')).toBeVisible()
+    await expect(page.getByTestId('team-size-select')).toBeVisible()
   })
 
   test('should be responsive on mobile viewport', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 })
-    await page.goto('/')
 
     await expect(page.getByTestId('workspace-name-input')).toBeVisible()
     await expect(page.getByTestId('url-slug-input')).toBeVisible()
+    await expect(page.getByTestId('step-indicator-review')).toBeInViewport()
   })
 })

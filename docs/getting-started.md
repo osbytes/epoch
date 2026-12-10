@@ -20,10 +20,10 @@ pnpm add @epochflow/react zod react react-dom
 
 `@epochflow/core` is included automatically as a dependency.
 
-If you plan to submit data via tRPC, also install your tRPC client packages:
+To keep drafts on your server with tRPC v11, also install `@epochflow/trpc` (see [Server Drafts](./server-drafts.md)):
 
 ```bash
-npm install @trpc/client @trpc/server
+pnpm add @epochflow/trpc @trpc/server @trpc/client
 ```
 
 ### Compatibility
@@ -31,8 +31,8 @@ npm install @trpc/client @trpc/server
 | Package | Supported versions |
 |---------|--------------------|
 | React | `^18.0.0 \| ^19.0.0` |
-| Zod | `^3.22.0` |
-| tRPC | `^10.0.0 \| ^11.0.0` (optional) |
+| Validator | Any [Standard Schema](https://standardschema.dev): Zod `^3.24` or `^4`, Valibot, ArkType |
+| tRPC | `submitTo`: any version; `@epochflow/trpc`: `^11.0.0` (optional) |
 
 > **React Server Components (RSC):** Epoch Flow is currently client-only. Use it inside `"use client"` boundaries in Next.js App Router.
 
@@ -77,7 +77,7 @@ export type OnboardingData = z.infer<typeof OnboardingSchema>
 Use `createFormFlow` to wire your schema, steps, persistence, and optional mutation together.
 
 ```typescript
-import { createFormFlow } from '@epochflow/core'
+import { createFormFlow, localStorageDraft } from '@epochflow/core'
 import { OnboardingSchema } from './schema'
 
 export const onboardingFlow = createFormFlow({
@@ -87,9 +87,9 @@ export const onboardingFlow = createFormFlow({
     team: ['teamSize', 'useCase'],
     review: [],
   },
-  persist: {
-    key: 'onboarding-draft',
-    debounceMs: 1000,
+  drafts: {
+    storage: localStorageDraft({ key: 'onboarding-draft' }),
+    restore: 'prompt',
   },
   mutation: async (data) => {
     // Your submit logic — tRPC, REST, GraphQL, etc.
@@ -100,15 +100,18 @@ export const onboardingFlow = createFormFlow({
     return response.json()
   },
 })
+
+/** The flow's type, for typed hooks: useFormFlow<OnboardingFlow>(). */
+export type OnboardingFlow = typeof onboardingFlow
 ```
 
 **What each option does:**
 
 | Option | Required | Description |
 |--------|----------|-------------|
-| `schema` | ✅ | Zod schema for the full form |
+| `schema` | ✅ | Schema for the full form (Zod, Valibot, ArkType, ...) |
 | `steps` | ✅ | Maps step names → array of field keys |
-| `persist` | ❌ | Auto-saves draft to `localStorage` |
+| `drafts` | ❌ | Saves values and the current step as a draft |
 | `mutation` | ❌ | Async function called on `submit()` |
 
 ---
@@ -138,17 +141,14 @@ Use `useFormFlow` inside each step to read state, set values, and navigate.
 
 ```tsx
 import { useFormFlow } from '@epochflow/react'
-import type { OnboardingData } from './schema'
+import type { OnboardingFlow } from './flow'
 
 export function WorkspaceStep() {
-  const { values, errors, setValues, validateCurrentStep, next } =
-    useFormFlow<OnboardingData>()
+  const { values, errors, setValues, next } = useFormFlow<OnboardingFlow>()
 
-  function handleNext() {
-    const stepErrors = validateCurrentStep()
-    if (stepErrors === null) {
-      next()
-    }
+  async function handleNext() {
+    // Validates this step first; stays put and fills `errors` if it fails.
+    await next()
   }
 
   return (
@@ -181,9 +181,9 @@ export function WorkspaceStep() {
 
 **Important patterns:**
 
-1. **Always call `validateCurrentStep()` before `next()`** — this runs Zod validation only on the fields for the current step.
+1. **`next()` validates for you** — it runs your schema, reports errors only for the current step's fields, and only moves on when they pass. It's async, so `await` it if you need the result.
 2. **Pass partial objects to `setValues`** — it merges with existing state rather than replacing.
-3. **Type `useFormFlow<OnboardingData>()`** — this gives you typed `values` and errors.
+3. **Type `useFormFlow<OnboardingFlow>()`** with the flow's type (`typeof onboardingFlow`) — this gives you typed `values`, errors, step names and submit data.
 
 ---
 
@@ -222,25 +222,23 @@ export function OnboardingWizard() {
 
 ---
 
-## Step 6: Add Persistence UI (Optional)
+## Step 6: Add a Draft Banner (Optional)
 
-If you configured `persist`, use `usePersistedDraft` to show a "restore draft" banner. Gate the banner on `shouldShowRestorePrompt` (not only `hasDraft`) so it hides after the user restores while the snapshot can stay in storage.
+With `restore: 'prompt'`, a saved draft waits until the user decides. Use `usePersistedDraft` to show a "restore draft" banner while `hasPendingDraft` is true. (With the default `restore: 'auto'`, the draft is restored straight away and you don't need a banner.)
 
 ```tsx
 import { usePersistedDraft } from '@epochflow/react'
-import type { OnboardingData } from './schema'
 
 export function DraftBanner() {
-  const { shouldShowRestorePrompt, restoreDraft, clearDraft } =
-    usePersistedDraft<OnboardingData>()
+  const { hasPendingDraft, restoreDraft, discardDraft } = usePersistedDraft()
 
-  if (!shouldShowRestorePrompt) return null
+  if (!hasPendingDraft) return null
 
   return (
     <div className="draft-banner">
       <p>You have a saved draft. Would you like to restore it?</p>
       <button onClick={restoreDraft}>Restore</button>
-      <button onClick={clearDraft}>Start fresh</button>
+      <button onClick={() => void discardDraft()}>Start fresh</button>
     </div>
   )
 }
@@ -290,9 +288,9 @@ export function ReviewStep() {
 ## Next Steps
 
 - **Add more steps** — just add keys to the `steps` config and new components.
-- **Skip steps conditionally** — use `goTo('stepName')` for non-linear navigation.
+- **Skip steps conditionally** — give a step a `when` condition (see `StepDefinition` in the API reference).
 - **Style the step indicator** — see `useStepFields()` in the API reference.
-- **Read the architecture guide** — understand how the vanilla store and state machine work.
+- **Read the architecture guide** — understand how the store, navigation and drafts work.
 
 ---
 
@@ -300,7 +298,6 @@ export function ReviewStep() {
 
 | Problem | Cause | Fix |
 |---------|-------|-----|
-| "Validation not working" | Forgetting to call `validateCurrentStep()` before `next()` | Add the validation call |
-| "Values reset on refresh" | Not configuring `persist` | Add `persist: { key: '...' }` to `createFormFlow` |
-| "Type errors on `values`" | Missing generic on `useFormFlow` | Use `useFormFlow<YourDataType>()` |
+| "Values reset on refresh" | No `drafts` configured | Add `drafts: { storage: localStorageDraft({ key: '...' }) }` to `createFormFlow` |
+| "Type errors on `values`" | Missing or wrong generic on `useFormFlow` | Use `useFormFlow<typeof yourFlow>()`, not the values type |
 | "Submit button does nothing" | No `mutation` configured | Pass a `mutation` function to `createFormFlow` |

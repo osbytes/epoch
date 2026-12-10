@@ -1,5 +1,8 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback } from 'react'
+import type { FlowState, FormFlow } from '@epochflow/core'
 import { useFormFlowContext } from './FormFlowProvider'
+import type { AnyFormFlow, FlowStep } from './flowTypes'
+import { useStoreSelector } from './useStoreSelector'
 
 /**
  * Return type of the {@link useStepFields} hook.
@@ -7,37 +10,47 @@ import { useFormFlowContext } from './FormFlowProvider'
 export interface UseStepFieldsReturn {
   /** Field names assigned to this step. */
   fields: string[]
-  /** Whether this step is currently active. */
+  /** Whether this is the current step. */
   isCurrent: boolean
   /** Whether the user has already visited this step. */
   isVisited: boolean
+  /** Whether the step's `when` condition passes for the current values. */
+  isActive: boolean
+}
+
+interface StepStatus {
+  isCurrent: boolean
+  isVisited: boolean
+  isActive: boolean
 }
 
 /**
- * Returns metadata about a specific step without exposing the full form state.
+ * Returns metadata about a specific step without exposing the full form
+ * state. Re-renders only when this step's status changes, so it suits step
+ * indicators.
  *
- * Useful for building step indicators or conditional UI.
- *
- * @typeParam T - The inferred type of the form schema.
+ * @typeParam TFlow - The flow's type (`typeof flow`), to type `stepName`.
  * @param stepName - The name of the step to inspect.
- * @returns Field list, current status, and visited status for the step.
+ * @returns Field list and current, visited and active status for the step.
  */
-export function useStepFields<T>(stepName: string): UseStepFieldsReturn {
-  const flow = useFormFlowContext<T>()
+export function useStepFields<TFlow extends AnyFormFlow = FormFlow>(
+  stepName: FlowStep<TFlow>
+): UseStepFieldsReturn {
+  const flow = useFormFlowContext()
 
-  const state = useSyncExternalStore(
-    flow.store.subscribe,
-    flow.store.getState,
-    flow.store.getState
+  const selectStatus = useCallback(
+    (state: FlowState): StepStatus => ({
+      isCurrent: state.currentStep === stepName,
+      isVisited: state.visitedSteps.includes(stepName),
+      isActive: state.activeSteps.includes(stepName),
+    }),
+    [stepName]
   )
+  const status = useStoreSelector(flow.store, selectStatus)
 
-  const stepFields = flow.config.steps[stepName] ?? []
-  const isCurrent = state.currentStep === stepName
-  const isVisited = state.visitedSteps.includes(stepName)
+  const fields = flow.stepNames.includes(stepName)
+    ? [...flow.getStepFields(stepName)]
+    : []
 
-  return {
-    fields: stepFields.map((field) => String(field)),
-    isCurrent,
-    isVisited,
-  }
+  return { fields, ...status }
 }

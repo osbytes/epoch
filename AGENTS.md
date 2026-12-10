@@ -54,14 +54,12 @@
 
 ### 2.1 Update Docs Directory
 - **ALWAYS** update files in the `docs/` directory when implementing or changing features.
-- Mark tasks as complete (`- [x]`) in the relevant day document as you finish them.
-- If a task doesn't exist in the docs, add it before implementing.
 
 ### 2.2 Keep Feature Docs Current
 - When you change the public API, update:
-  - The relevant `docs/day-X-*.md` file
-  - `spike.md` high-level checkboxes
-  - `docs/README.md` status table if phases complete
+  - `docs/api-reference.md` for any exported function or type
+  - `docs/architecture.md` when internals or data flow change
+  - `docs/examples.md` and `README.md` when usage changes
 - When adding new concepts, add them to the appropriate architecture section in docs.
 
 ### 2.3 Code Documentation
@@ -122,7 +120,7 @@
 ## 5. Workflow Rules
 
 ### 5.1 Before Starting Work
-1. Read the relevant `docs/day-X-*.md` file.
+1. Read the relevant pages in `docs/` (`api-reference.md`, `architecture.md`, `examples.md`).
 2. Understand the current state by reading existing code.
 3. Update the todo list in your response.
 
@@ -135,7 +133,7 @@
 1. Verify all tests pass: `pnpm test`
 2. Verify types pass: `pnpm typecheck`
 3. Verify build passes: `pnpm build`
-4. Update documentation in `docs/` and `spike.md`.
+4. Update documentation in `docs/` and `README.md`.
 5. Review your diff for:
    - No `any` types
    - No `as` assertions
@@ -207,7 +205,6 @@ Before completing any task, confirm:
 - [ ] Unit tests added and passing
 - [ ] E2E tests added for user-facing changes
 - [ ] `docs/` updated with task progress
-- [ ] `spike.md` checkboxes updated
 - [ ] `pnpm test` passes
 - [ ] `pnpm typecheck` passes
 - [ ] `pnpm build` passes

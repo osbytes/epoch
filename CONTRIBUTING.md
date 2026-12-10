@@ -29,8 +29,9 @@ pnpm typecheck
 ```
 epoch/
 ├── packages/
-│   ├── core/          # Framework-agnostic state machine + persistence
-│   └── react/         # React provider and hooks
+│   ├── core/          # Framework-agnostic store, navigation, validation, drafts
+│   ├── react/         # React provider and hooks
+│   └── trpc/          # Server drafts over tRPC
 ├── apps/
 │   └── demo/          # SaaS onboarding wizard demo
 ├── docs/              # VitePress docs site (guides, API reference)
@@ -83,7 +84,8 @@ If `NPM_TOKEN` is missing, the Changesets action logs `No NPM_TOKEN or OIDC avai
 ## Testing
 
 - **Unit tests** use Vitest and live next to source files (`foo.ts` → `foo.test.ts`).
-- **E2E tests** use Playwright and live in `apps/demo/e2e/`.
+- **E2E tests** use Playwright and live in `apps/demo/e2e/`. Run them with `pnpm build && pnpm --filter @epochflow/demo test:e2e`. Install the browser once with `pnpm --filter @epochflow/demo exec playwright install chromium`, or set `PLAYWRIGHT_CHANNEL=chrome` (or `msedge`) to use a browser you already have. CI runs them on every pull request.
+- **Demo server tests** (`apps/demo/server/*.test.ts`) use Vitest and run with `pnpm test`.
 - Every new feature or bug fix should include tests.
 
 ## Commit Messages

@@ -10,7 +10,7 @@ A 4-step wizard with workspace creation, team info, optional invites, and review
 
 ```typescript
 import { z } from 'zod'
-import { createFormFlow } from '@epochflow/core'
+import { createFormFlow, localStorageDraft } from '@epochflow/core'
 
 const OnboardingSchema = z.object({
   workspaceName: z.string().min(1),
@@ -30,7 +30,7 @@ const flow = createFormFlow({
     invite: ['teammateEmails'],
     review: [],
   },
-  persist: { key: 'onboarding-draft', debounceMs: 800 },
+  drafts: { storage: localStorageDraft({ key: 'onboarding-draft' }) },
   mutation: async (data) => {
     const response = await fetch('/api/workspaces', {
       method: 'POST',
@@ -71,7 +71,7 @@ const checkoutFlow = createFormFlow({
     payment: ['cardNumber', 'expiryDate', 'cvv'],
     review: [],
   },
-  mutation: trpc.checkout.create,
+  submitTo: trpc.checkout.create,
 })
 ```
 
@@ -105,7 +105,7 @@ In the `details` step component, conditionally render fields based on `values.fo
 
 ```tsx
 function DetailsStep() {
-  const { values, setValues } = useFormFlow<IntakeData>()
+  const { values, setValues } = useFormFlow<typeof intakeFlow>()
 
   return (
     <div>
@@ -211,11 +211,13 @@ function ReviewStep() {
 
 ## Example 6: tRPC Integration
 
-Epoch Flow works seamlessly with tRPC mutations.
+Pass a tRPC mutation as `submitTo`, and keep drafts on your server with `@epochflow/trpc` (see [Server Drafts](./server-drafts.md)).
 
 ```typescript
+import { z } from 'zod'
 import { createFormFlow } from '@epochflow/core'
-import { trpc } from './trpc-client'
+import { trpcDraftStorage } from '@epochflow/trpc'
+import { trpc } from './trpc-client' // createTRPCClient<AppRouter>(...)
 
 const LeadSchema = z.object({
   firstName: z.string().min(1),
@@ -228,11 +230,14 @@ const flow = createFormFlow({
   steps: {
     personal: ['firstName', 'lastName', 'email'],
   },
-  mutation: trpc.leads.create,
+  drafts: { storage: trpcDraftStorage(trpc.drafts, { flowId: 'lead' }) },
+  submitTo: trpc.leads.create,
 })
+
+const lead = await flow.submit() // typed as the procedure's output, or null
 ```
 
-The mutation receives **fully typed** `LeadSchema` input automatically.
+If `trpc.leads.create`'s input doesn't accept `LeadSchema`'s output, `createFormFlow` fails to type-check.
 
 ---
 
@@ -271,24 +276,24 @@ function ProgressDots() {
 
 ## Example 8: Conditional Step Skipping
 
-Skip a step based on user input.
+Skip a step based on user input with `when`. Navigation, `canSubmit` and step indicators follow it automatically, and the invite step's fields aren't submitted while it's skipped.
 
-```tsx
-function TeamStep() {
-  const { values, next, goTo } = useFormFlow()
-
-  function handleNext() {
-    if (values.teamSize === '1-5') {
-      // Skip invite step for solo/small teams
-      goTo('review')
-    } else {
-      next()
-    }
-  }
-
-  return <button onClick={handleNext}>Next</button>
-}
+```typescript
+const flow = createFormFlow({
+  schema: OnboardingSchema, // teammateEmails must be optional
+  steps: {
+    team: ['teamSize', 'useCase'],
+    invite: {
+      fields: ['teammateEmails'],
+      // Skip the invite step for solo and small teams
+      when: (values) => values.teamSize !== '1-5',
+    },
+    review: [],
+  },
+})
 ```
+
+Components don't need any branching logic: `next()` from the team step goes to `invite` or `review` depending on the answer.
 
 ---
 
@@ -298,23 +303,19 @@ Clear everything and start over after submission.
 
 ```tsx
 function SuccessScreen() {
-  const { data } = useFormFlow()
-
-  function handleReset() {
-    window.location.reload()
-  }
+  const { data, reset } = useFormFlow()
 
   return (
     <div>
       <h2>Success!</h2>
       <pre>{JSON.stringify(data, null, 2)}</pre>
-      <button onClick={handleReset}>Start New Form</button>
+      <button onClick={reset}>Start New Form</button>
     </div>
   )
 }
 ```
 
-**Note:** Full programmatic reset will be added in a future version. For now, `window.location.reload()` clears both React state and localStorage drafts.
+`reset()` clears values, errors, progress and the saved draft.
 
 ---
 

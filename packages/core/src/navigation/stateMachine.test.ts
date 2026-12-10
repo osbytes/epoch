@@ -1,134 +1,74 @@
 import { describe, it, expect } from 'vitest'
-import { createStateMachine } from './stateMachine'
+import { getNextStep, getPreviousStep, isLastStep } from './stateMachine'
 
-describe('createStateMachine', () => {
-  describe('linear progression', () => {
-    it('should start at the first step', () => {
-      const machine = createStateMachine(['personal', 'address', 'review'])
+type StepName = 'personal' | 'contact' | 'review'
+const steps: readonly StepName[] = ['personal', 'contact', 'review']
 
-      expect(machine.currentStep).toBe('personal')
-      expect(machine.status).toBe('idle')
-    })
-
-    it('should advance to the next step', () => {
-      const machine = createStateMachine(['personal', 'address', 'review'])
-
-      const result = machine.next()
-
-      expect(result).toBe('address')
-      expect(machine.currentStep).toBe('address')
-    })
-
-    it('should go back to the previous step', () => {
-      const machine = createStateMachine(['personal', 'address', 'review'])
-      machine.next()
-
-      const result = machine.back()
-
-      expect(result).toBe('personal')
-      expect(machine.currentStep).toBe('personal')
-    })
-
-    it('should navigate to a specific step with goTo', () => {
-      const machine = createStateMachine(['personal', 'address', 'review'])
-
-      const result = machine.goTo('review')
-
-      expect(result).toBe('review')
-      expect(machine.currentStep).toBe('review')
-    })
+describe('getNextStep', () => {
+  it('should return the following step', () => {
+    expect(getNextStep(steps, 'personal')).toBe('contact')
+    expect(getNextStep(steps, 'contact')).toBe('review')
   })
 
-  describe('guards', () => {
-    it('should allow next when not on the last step', () => {
-      const machine = createStateMachine(['personal', 'address', 'review'])
-
-      expect(machine.canNext()).toBe(true)
-    })
-
-    it('should prevent next on the last step', () => {
-      const machine = createStateMachine(['personal', 'address', 'review'])
-      machine.goTo('review')
-
-      expect(machine.canNext()).toBe(false)
-    })
-
-    it('should prevent back on the first step', () => {
-      const machine = createStateMachine(['personal', 'address', 'review'])
-
-      expect(machine.canBack()).toBe(false)
-    })
-
-    it('should allow back when not on the first step', () => {
-      const machine = createStateMachine(['personal', 'address', 'review'])
-      machine.next()
-
-      expect(machine.canBack()).toBe(true)
-    })
-
-    it('should only allow submit on the last step', () => {
-      const machine = createStateMachine(['personal', 'address', 'review'])
-
-      expect(machine.canSubmit()).toBe(false)
-
-      machine.goTo('review')
-      expect(machine.canSubmit()).toBe(true)
-    })
+  it('should return null on the last step', () => {
+    expect(getNextStep(steps, 'review')).toBeNull()
   })
 
-  describe('edge cases', () => {
-    it('should return null when next is called on the last step', () => {
-      const machine = createStateMachine(['personal', 'address'])
-      machine.goTo('address')
+  it('should return null for an unknown step', () => {
+    expect(getNextStep<string>(steps, 'missing')).toBeNull()
+  })
 
-      const result = machine.next()
+  it('should return null for an empty step list', () => {
+    expect(getNextStep<string>([], 'personal')).toBeNull()
+  })
+})
 
-      expect(result).toBeNull()
-      expect(machine.currentStep).toBe('address')
-    })
+describe('getPreviousStep', () => {
+  it('should return the step before', () => {
+    expect(getPreviousStep(steps, 'review')).toBe('contact')
+    expect(getPreviousStep(steps, 'contact')).toBe('personal')
+  })
 
-    it('should return null when back is called on the first step', () => {
-      const machine = createStateMachine(['personal', 'address'])
+  it('should return null on the first step', () => {
+    expect(getPreviousStep(steps, 'personal')).toBeNull()
+  })
 
-      const result = machine.back()
+  it('should return null for an unknown step', () => {
+    expect(getPreviousStep<string>(steps, 'missing')).toBeNull()
+  })
+})
 
-      expect(result).toBeNull()
-      expect(machine.currentStep).toBe('personal')
-    })
+describe('isLastStep', () => {
+  it('should be true only on the last step', () => {
+    expect(isLastStep(steps, 'review')).toBe(true)
+    expect(isLastStep(steps, 'personal')).toBe(false)
+  })
 
-    it('should return null when goTo is called with an invalid step name', () => {
-      const machine = createStateMachine(['personal', 'address'])
+  it('should be true for a single-step flow', () => {
+    expect(isLastStep(['only'], 'only')).toBe(true)
+  })
 
-      const result = machine.goTo('nonexistent')
+  it('should be false for an empty step list', () => {
+    expect(isLastStep<string>([], 'personal')).toBe(false)
+  })
+})
 
-      expect(result).toBeNull()
-      expect(machine.currentStep).toBe('personal')
-    })
+describe('navigation with inactive steps', () => {
+  const isActive = (stepName: StepName): boolean => stepName !== 'contact'
 
-    it('should handle a single-step flow', () => {
-      const machine = createStateMachine(['review'])
+  it('should skip inactive steps forward and back', () => {
+    expect(getNextStep(steps, 'personal', isActive)).toBe('review')
+    expect(getPreviousStep(steps, 'review', isActive)).toBe('personal')
+  })
 
-      expect(machine.currentStep).toBe('review')
-      expect(machine.canNext()).toBe(false)
-      expect(machine.canBack()).toBe(false)
-      expect(machine.canSubmit()).toBe(true)
-    })
+  it('should treat the last active step as the last step', () => {
+    const onlyFirst = (stepName: StepName): boolean => stepName === 'personal'
 
-    it('should handle an empty steps array', () => {
-      const machine = createStateMachine([])
+    expect(isLastStep(steps, 'personal', onlyFirst)).toBe(true)
+  })
 
-      expect(machine.currentStep).toBe('')
-      expect(machine.canNext()).toBe(false)
-      expect(machine.canBack()).toBe(false)
-      expect(machine.canSubmit()).toBe(false)
-    })
-
-    it('should update status with setStatus', () => {
-      const machine = createStateMachine(['personal', 'address'])
-
-      machine.setStatus('validating')
-
-      expect(machine.status).toBe('validating')
-    })
+  it('should still navigate away from an inactive current step', () => {
+    expect(getNextStep(steps, 'contact', isActive)).toBe('review')
+    expect(getPreviousStep(steps, 'contact', isActive)).toBe('personal')
   })
 })

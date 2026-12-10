@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react'
 import { useFormFlow } from '@epochflow/react'
-import type { OnboardingData } from '../schema'
+import type { OnboardingFlow } from '../flow'
 
 export function InviteStep(): JSX.Element {
-  const { values, errors, setValues, validateCurrentStep, next, back } =
-    useFormFlow<OnboardingData>()
+  const { values, errors, setValues, next, back } =
+    useFormFlow<OnboardingFlow>()
 
   const existingEmails: string[] = Array.isArray(values.teammateEmails)
     ? values.teammateEmails
@@ -25,11 +25,9 @@ export function InviteStep(): JSX.Element {
   )
 
   const handleNext = useCallback((): void => {
-    const stepErrors = validateCurrentStep()
-    if (stepErrors === null) {
-      next()
-    }
-  }, [validateCurrentStep, next])
+    // next() validates the current step and only moves on when it passes.
+    void next()
+  }, [next])
 
   const updateEmail = useCallback(
     (index: number, value: string): void => {

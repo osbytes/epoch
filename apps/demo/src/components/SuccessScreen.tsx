@@ -1,34 +1,9 @@
 import { useFormFlow } from '@epochflow/react'
-import type { OnboardingData } from '../schema'
-
-interface WorkspaceResponse {
-  success: boolean
-  workspaceId: string
-}
-
-function hasProperty<K extends string>(
-  obj: object,
-  key: K
-): obj is Record<K, unknown> {
-  return key in obj
-}
-
-function isWorkspaceResponse(value: unknown): value is WorkspaceResponse {
-  if (value === null || typeof value !== 'object') return false
-
-  if (!hasProperty(value, 'success') || !hasProperty(value, 'workspaceId')) {
-    return false
-  }
-
-  return (
-    typeof value.success === 'boolean' && typeof value.workspaceId === 'string'
-  )
-}
+import type { OnboardingFlow } from '../flow'
 
 export function SuccessScreen(): JSX.Element {
-  const { data } = useFormFlow<OnboardingData>()
-
-  const response = isWorkspaceResponse(data) ? data : null
+  // data is typed from the tRPC procedure: { success, workspaceId } | null
+  const { data: response, reset } = useFormFlow<OnboardingFlow>()
 
   return (
     <div className="flex flex-col items-center justify-center space-y-6 py-8 text-center">
@@ -70,9 +45,7 @@ export function SuccessScreen(): JSX.Element {
       <button
         type="button"
         data-testid="reset-button"
-        onClick={() => {
-          window.location.reload()
-        }}
+        onClick={reset}
         className="inline-flex items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
       >
         Start over
