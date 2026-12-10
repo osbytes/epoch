@@ -3,16 +3,22 @@ import { useFormFlow } from '@epochflow/react'
 import type { OnboardingData } from '../schema'
 import type { OnboardingFlow } from '../flow'
 
-const TEAM_SIZE_OPTIONS = ['1-5', '6-20', '21-50', '51-100', '100+'] as const
+const TEAM_SIZE_OPTIONS: readonly OnboardingData['teamSize'][] = [
+  '1-5',
+  '6-20',
+  '21-50',
+  '51-100',
+  '100+',
+]
 
-const USE_CASE_OPTIONS = [
+const USE_CASE_OPTIONS: readonly string[] = [
   'Project Management',
   'Software Development',
   'Sales & CRM',
   'Marketing',
   'Design & Creative',
   'Other',
-] as const
+]
 
 function isTeamSize(value: string): value is OnboardingData['teamSize'] {
   return TEAM_SIZE_OPTIONS.some((option) => option === value)

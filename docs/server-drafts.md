@@ -4,6 +4,8 @@
 
 `@epochflow/trpc` adds three procedures (`load`, `save`, `clear`) to your tRPC v11 router, and a draft storage that calls them from the client. Drafts are scoped by your tRPC context, so each user only sees their own.
 
+A working example lives in the demo: [`apps/demo/server/router.ts`](https://github.com/osbytes/epoch/blob/main/apps/demo/server/router.ts) and [`apps/demo/src/flow.ts`](https://github.com/osbytes/epoch/blob/main/apps/demo/src/flow.ts).
+
 ## Install
 
 ```bash

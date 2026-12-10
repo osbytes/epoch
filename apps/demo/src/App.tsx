@@ -1,11 +1,13 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useCallback } from 'react'
 import {
   FormFlowProvider,
   useFormFlow,
   usePersistedDraft,
 } from '@epochflow/react'
+import type { DraftStatus } from '@epochflow/core'
 import type { OnboardingFlow } from './flow'
 import { onboardingFlow } from './flow'
+import { demoUserId } from './trpc'
 import { StepIndicator } from './components/StepIndicator'
 import { WorkspaceStep } from './components/WorkspaceStep'
 import { TeamStep } from './components/TeamStep'
@@ -13,26 +15,8 @@ import { InviteStep } from './components/InviteStep'
 import { ReviewStep } from './components/ReviewStep'
 import { SuccessScreen } from './components/SuccessScreen'
 
-const stepOrder = ['workspace', 'team', 'invite', 'review']
-
 function DraftBanner(): JSX.Element | null {
   const { hasPendingDraft, discardDraft, restoreDraft } = usePersistedDraft()
-  const [isVisible, setIsVisible] = useState(false)
-
-  useEffect(() => {
-    if (!hasPendingDraft) {
-      setIsVisible(false)
-      return undefined
-    }
-
-    const timer = setTimeout(() => {
-      setIsVisible(true)
-    }, 300)
-
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [hasPendingDraft])
 
   const handleRestore = useCallback((): void => {
     restoreDraft()
@@ -42,11 +26,11 @@ function DraftBanner(): JSX.Element | null {
     void discardDraft()
   }, [discardDraft])
 
-  if (!isVisible) return null
+  if (!hasPendingDraft) return null
 
   return (
     <div
-      className="mb-6 rounded-md bg-blue-50 p-4 transition-all duration-500 ease-out"
+      className="mb-6 rounded-md bg-blue-50 p-4 animate-fade-in-right"
       data-testid="draft-banner"
     >
       <div className="flex items-start justify-between">
@@ -94,20 +78,58 @@ function DraftBanner(): JSX.Element | null {
   )
 }
 
+const DRAFT_STATUS_LABELS: Record<DraftStatus, string> = {
+  idle: '',
+  loading: 'Loading your draft…',
+  ready: 'All changes saved',
+  saving: 'Saving…',
+  error: 'Couldn’t save your draft',
+}
+
+/** Save status, plus a link that continues this draft on another device. */
+function DraftFooter(): JSX.Element {
+  const { draftStatus, lastSavedAt } = usePersistedDraft()
+  const label =
+    draftStatus === 'ready' && lastSavedAt === null
+      ? ''
+      : DRAFT_STATUS_LABELS[draftStatus]
+  const resumeUrl = `${window.location.origin}${window.location.pathname}?user=${encodeURIComponent(demoUserId)}`
+
+  return (
+    <div className="mt-6 space-y-1 text-center text-xs text-gray-400">
+      <p data-testid="draft-status" data-status={draftStatus}>
+        {label}
+      </p>
+      <p>
+        Continue on another device:{' '}
+        <a
+          href={resumeUrl}
+          data-testid="resume-link"
+          className="break-all text-blue-500 underline"
+        >
+          {resumeUrl}
+        </a>
+      </p>
+    </div>
+  )
+}
+
 function StepContent(): JSX.Element {
   const { currentStep, data } = useFormFlow<OnboardingFlow>()
-  const [animationKey, setAnimationKey] = useState(0)
-  const previousStepRef = useRef(currentStep)
+  const [shownStep, setShownStep] = useState(currentStep)
   const [direction, setDirection] = useState<'forward' | 'backward'>('forward')
 
-  useEffect(() => {
-    const currentIndex = stepOrder.indexOf(currentStep)
-    const previousIndex = stepOrder.indexOf(previousStepRef.current)
-
-    setDirection(currentIndex >= previousIndex ? 'forward' : 'backward')
-    previousStepRef.current = currentStep
-    setAnimationKey((previous) => previous + 1)
-  }, [currentStep])
+  // Pick the slide direction when the step changes (React's "adjust state
+  // during render" pattern, no effect needed).
+  if (shownStep !== currentStep) {
+    const stepNames = onboardingFlow.stepNames
+    setDirection(
+      stepNames.indexOf(currentStep) >= stepNames.indexOf(shownStep)
+        ? 'forward'
+        : 'backward'
+    )
+    setShownStep(currentStep)
+  }
 
   if (data !== null) {
     return <SuccessScreen />
@@ -124,7 +146,7 @@ function StepContent(): JSX.Element {
 
   return (
     <div
-      key={animationKey}
+      key={currentStep}
       className={`transition-all duration-300 ease-out ${
         direction === 'forward'
           ? 'animate-fade-in-right'
@@ -158,9 +180,7 @@ function Wizard(): JSX.Element {
           <StepContent />
         </div>
 
-        <p className="mt-6 text-center text-xs text-gray-400">
-          Built with Epoch Flow — draft-aware, typed multi-step forms
-        </p>
+        <DraftFooter />
       </div>
     </div>
   )

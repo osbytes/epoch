@@ -140,15 +140,19 @@ Epoch Flow provides its own lightweight controlled-state form handling (`values`
 
 A polished SaaS onboarding wizard lives in `apps/demo/`. It showcases:
 
-- Step transitions with animations
-- Draft persistence (refresh the page, data returns)
-- Per-step validation
-- Typed tRPC mutation (mocked backend)
+- A real tRPC v11 API served by the Vite dev server (`apps/demo/server/`)
+- Server drafts: refresh, or open the "continue on another device" link elsewhere, and pick up on the same step
+- Per-step validation, including a server-side check that the URL slug is free
+- A branching step: teams of 1-5 skip the invite step
+- A step indicator that can't skip unfinished steps
+- Typed submit to `trpc.workspace.create`
 - Mobile-responsive layout
 
 ```bash
+pnpm build          # the demo uses the built packages
 cd apps/demo
-pnpm dev
+pnpm dev            # http://localhost:3000
+pnpm test:e2e       # Playwright; PLAYWRIGHT_CHANNEL=chrome uses your installed Chrome
 ```
 
 ## Documentation
