@@ -1,58 +1,52 @@
 /**
- * High-level status of the form flow.
+ * Pure navigation helpers over an ordered list of steps.
+ *
+ * The current step itself lives in the flow's store, so there is a single
+ * source of truth; these functions only answer "where can we go from here".
  */
-export type FlowStatus =
-  | 'idle'
-  | 'validating'
-  | 'navigating'
-  | 'submitting'
-  | 'success'
-  | 'error'
 
 /**
- * Creates a linear navigation state machine for stepping through form pages.
+ * Returns the step after `currentStep`.
  *
- * @param steps - Ordered list of step names.
- * @returns A state machine with navigation guards and direct access.
+ * @param steps - Ordered step names.
+ * @param currentStep - The step the user is on.
+ * @returns The next step, or `null` at the end or if `currentStep` is unknown.
  */
-export function createStateMachine(steps: string[]) {
-  let currentIndex = 0
-  let status: FlowStatus = 'idle'
+export function getNextStep<TStep extends string>(
+  steps: readonly TStep[],
+  currentStep: TStep
+): TStep | null {
+  const index = steps.indexOf(currentStep)
+  if (index < 0) return null
+  return steps[index + 1] ?? null
+}
 
-  return {
-    get status() {
-      return status
-    },
-    get currentStep() {
-      return steps[currentIndex] ?? ''
-    },
-    canNext: () => currentIndex < steps.length - 1,
-    canBack: () => currentIndex > 0,
-    canSubmit: () => currentIndex === steps.length - 1,
-    next: () => {
-      if (currentIndex < steps.length - 1) {
-        currentIndex++
-        return steps[currentIndex]
-      }
-      return null
-    },
-    back: () => {
-      if (currentIndex > 0) {
-        currentIndex--
-        return steps[currentIndex]
-      }
-      return null
-    },
-    goTo: (stepName: string) => {
-      const index = steps.indexOf(stepName)
-      if (index >= 0) {
-        currentIndex = index
-        return steps[currentIndex]
-      }
-      return null
-    },
-    setStatus: (newStatus: FlowStatus) => {
-      status = newStatus
-    },
-  }
+/**
+ * Returns the step before `currentStep`.
+ *
+ * @param steps - Ordered step names.
+ * @param currentStep - The step the user is on.
+ * @returns The previous step, or `null` at the start or if `currentStep` is unknown.
+ */
+export function getPreviousStep<TStep extends string>(
+  steps: readonly TStep[],
+  currentStep: TStep
+): TStep | null {
+  const index = steps.indexOf(currentStep)
+  if (index <= 0) return null
+  return steps[index - 1] ?? null
+}
+
+/**
+ * Whether `currentStep` is the last step.
+ *
+ * @param steps - Ordered step names.
+ * @param currentStep - The step the user is on.
+ * @returns `true` when there is no step after it.
+ */
+export function isLastStep<TStep extends string>(
+  steps: readonly TStep[],
+  currentStep: TStep
+): boolean {
+  return steps.length > 0 && steps[steps.length - 1] === currentStep
 }

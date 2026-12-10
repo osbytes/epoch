@@ -18,15 +18,32 @@ export interface PersistEngine {
   load: () => unknown | null
   /** Removes the persisted draft from localStorage and cancels pending saves. */
   clear: () => void
-  /** Connects the engine to a reactive store so changes are auto-persisted. */
-  connectToStore: <T>(store: {
-    getState: () => { values: Partial<T> }
+  /** Connects the engine to a reactive store so value changes are auto-persisted. */
+  connectToStore: <TValues>(store: {
+    getState: () => { values: Partial<TValues> }
     subscribe: (listener: () => void) => () => void
   }) => () => void
 }
 
 /**
+ * Returns `localStorage` when it exists and is usable, or `null` on the
+ * server, in workers, or when the browser blocks storage access.
+ *
+ * @returns The storage object or `null`.
+ */
+export function getBrowserStorage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
+  }
+}
+
+/**
  * Creates a persistence engine backed by `localStorage`.
+ *
+ * Every method is a no-op when `localStorage` is unavailable, so creating
+ * an engine is safe during server-side rendering.
  *
  * @param config - Persistence configuration.
  * @returns A `PersistEngine` instance.
@@ -36,15 +53,15 @@ export function createPersistEngine(config: PersistConfig): PersistEngine {
   let timeout: ReturnType<typeof setTimeout> | null = null
 
   const engine: PersistEngine = {
-    save: (data: unknown) => {
+    save: (data) => {
       if (timeout !== null) clearTimeout(timeout)
       timeout = setTimeout(() => {
-        localStorage.setItem(key, JSON.stringify(data))
+        getBrowserStorage()?.setItem(key, JSON.stringify(data))
       }, debounceMs)
     },
 
-    load: (): unknown | null => {
-      const raw = localStorage.getItem(key)
+    load: () => {
+      const raw = getBrowserStorage()?.getItem(key)
       if (!raw) return null
       try {
         return JSON.parse(raw)
@@ -55,19 +72,18 @@ export function createPersistEngine(config: PersistConfig): PersistEngine {
 
     clear: () => {
       if (timeout !== null) clearTimeout(timeout)
-      localStorage.removeItem(key)
+      getBrowserStorage()?.removeItem(key)
     },
 
-    connectToStore: <T>(store: {
-      getState: () => { values: Partial<T> }
-      subscribe: (listener: () => void) => () => void
-    }): (() => void) => {
-      const unsubscribe = store.subscribe(() => {
-        const state = store.getState()
-        engine.save(state.values)
+    connectToStore: (store) => {
+      // Only save when the values object changes, not on errors or status updates.
+      let lastValues = store.getState().values
+      return store.subscribe(() => {
+        const { values } = store.getState()
+        if (values === lastValues) return
+        lastValues = values
+        engine.save(values)
       })
-
-      return unsubscribe
     },
   }
 

@@ -7,10 +7,9 @@ export function WorkspaceStep(): JSX.Element {
     useFormFlow<OnboardingData>()
 
   const handleNext = useCallback((): void => {
-    const stepErrors = validateCurrentStep()
-    if (stepErrors === null) {
-      next()
-    }
+    void validateCurrentStep().then((stepErrors) => {
+      if (stepErrors === null) next()
+    })
   }, [validateCurrentStep, next])
 
   const updateWorkspaceName = useCallback(

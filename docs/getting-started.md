@@ -31,7 +31,7 @@ npm install @trpc/client @trpc/server
 | Package | Supported versions |
 |---------|--------------------|
 | React | `^18.0.0 \| ^19.0.0` |
-| Zod | `^3.22.0` |
+| Validator | Any [Standard Schema](https://standardschema.dev): Zod `^3.24` or `^4`, Valibot, ArkType |
 | tRPC | `^10.0.0 \| ^11.0.0` (optional) |
 
 > **React Server Components (RSC):** Epoch Flow is currently client-only. Use it inside `"use client"` boundaries in Next.js App Router.
@@ -144,8 +144,8 @@ export function WorkspaceStep() {
   const { values, errors, setValues, validateCurrentStep, next } =
     useFormFlow<OnboardingData>()
 
-  function handleNext() {
-    const stepErrors = validateCurrentStep()
+  async function handleNext() {
+    const stepErrors = await validateCurrentStep()
     if (stepErrors === null) {
       next()
     }
@@ -181,7 +181,7 @@ export function WorkspaceStep() {
 
 **Important patterns:**
 
-1. **Always call `validateCurrentStep()` before `next()`** — this runs Zod validation only on the fields for the current step.
+1. **Always call `validateCurrentStep()` before `next()`** — this runs your schema and reports errors only for the current step's fields. It's async, so `await` it.
 2. **Pass partial objects to `setValues`** — it merges with existing state rather than replacing.
 3. **Type `useFormFlow<OnboardingData>()`** — this gives you typed `values` and errors.
 

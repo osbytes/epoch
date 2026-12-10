@@ -2,14 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { z } from 'zod'
 import { createFormFlow } from './createFormFlow'
 
-const TestSchema = z.object({
-  firstName: z.string().min(1, 'First name is required'),
-  lastName: z.string().min(1, 'Last name is required'),
-  email: z.string().email('Invalid email'),
-})
-
-type TestData = z.infer<typeof TestSchema>
-
 class MockStorage implements Storage {
   private data: Record<string, string> = {}
 
@@ -38,7 +30,24 @@ class MockStorage implements Storage {
   }
 }
 
-describe('createFormFlow with validation and persistence', () => {
+const TestSchema = z.object({
+  firstName: z.string().min(1, 'First name is required'),
+  lastName: z.string().min(1, 'Last name is required'),
+  email: z.string().email('Invalid email'),
+})
+
+function createTestFlow(persistKey?: string) {
+  return createFormFlow({
+    schema: TestSchema,
+    steps: {
+      personal: ['firstName', 'lastName'],
+      contact: ['email'],
+    },
+    persist: persistKey === undefined ? undefined : { key: persistKey },
+  })
+}
+
+describe('createFormFlow validation and persistence', () => {
   let mockStorage: MockStorage
 
   beforeEach(() => {
@@ -51,270 +60,162 @@ describe('createFormFlow with validation and persistence', () => {
     vi.useRealTimers()
   })
 
-  describe('validation integration', () => {
-    it('should validate current step and update store errors', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName', 'lastName'],
-          contact: ['email'],
-        },
+  describe('validation', () => {
+    it('should validate only the current step and store its errors', async () => {
+      const flow = createTestFlow()
+      flow.setValues({ firstName: '', lastName: '', email: '' })
+
+      const errors = await flow.validateCurrentStep()
+
+      expect(errors).toEqual({
+        firstName: ['First name is required'],
+        lastName: ['Last name is required'],
       })
-
-      flow.setValues({ firstName: '' })
-      const errors = flow.validateCurrentStep()
-
-      expect(errors).not.toBeNull()
-      expect(flow.store.getState().errors.firstName).toBeDefined()
-      expect(flow.store.getState().isValidating).toBe(false)
+      expect(flow.store.getState().errors).toEqual(errors)
     })
 
-    it('should return null and clear errors for valid step', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName', 'lastName'],
-        },
-      })
+    it('should return null and clear errors for a valid step', async () => {
+      const flow = createTestFlow()
+      await flow.validateCurrentStep()
 
-      flow.setValues({ firstName: 'John', lastName: 'Doe' })
-      const errors = flow.validateCurrentStep()
+      flow.setValues({ firstName: 'Ada', lastName: 'Lovelace' })
 
-      expect(errors).toBeNull()
+      expect(await flow.validateCurrentStep()).toBeNull()
       expect(flow.store.getState().errors).toEqual({})
     })
 
-    it('should validate entire form', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName', 'lastName'],
-          contact: ['email'],
-        },
-      })
+    it('should validate the whole form', async () => {
+      const flow = createTestFlow()
+      flow.setValues({ firstName: 'Ada', lastName: 'Lovelace' })
 
-      const errors = flow.validateAll()
+      const errors = await flow.validateAll()
 
-      expect(errors).not.toBeNull()
-      if (errors !== null) {
-        expect(Object.keys(errors)).toHaveLength(3)
-      }
+      expect(errors).toHaveProperty('email')
+      expect(errors).not.toHaveProperty('firstName')
     })
 
-    it('should set isValidating during validation', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-      })
+    it('should show the validating status while validation runs', async () => {
+      const flow = createTestFlow()
+      const statuses: string[] = []
+      flow.store.subscribe(() => statuses.push(flow.store.getState().status))
 
-      flow.setValues({ firstName: '' })
-      flow.validateCurrentStep()
+      await flow.validateCurrentStep()
 
-      // After validation completes, isValidating should be false
+      expect(statuses).toEqual(['validating', 'idle'])
       expect(flow.store.getState().isValidating).toBe(false)
     })
   })
 
-  describe('persistence integration', () => {
-    it('should restore values from localStorage on init', () => {
-      mockStorage.setItem(
-        'test-flow',
-        JSON.stringify({ firstName: 'Restored', lastName: 'User' })
-      )
+  describe('setValues and setValue', () => {
+    it('should merge values and mark the form dirty', () => {
+      const flow = createTestFlow()
 
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName', 'lastName'],
-        },
-        persist: {
-          key: 'test-flow',
-        },
-      })
+      flow.setValues({ firstName: 'Ada' })
+      flow.setValues({ lastName: 'Lovelace' })
 
       expect(flow.store.getState().values).toEqual({
-        firstName: 'Restored',
-        lastName: 'User',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
       })
-    })
-
-    it('should not restore malformed localStorage data', () => {
-      mockStorage.setItem('test-flow', 'not-valid-json')
-
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-        persist: {
-          key: 'test-flow',
-        },
-      })
-
-      expect(flow.store.getState().values).toEqual({})
-    })
-
-    it('should auto-save values to localStorage', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-        persist: {
-          key: 'test-flow',
-        },
-      })
-
-      flow.setValues({ firstName: 'AutoSaved' })
-      vi.advanceTimersByTime(1000)
-
-      const saved = mockStorage.getItem('test-flow')
-      expect(saved).toBe(JSON.stringify({ firstName: 'AutoSaved' }))
-    })
-
-    it('should create flow without persistence when persist config is absent', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-      })
-
-      expect(flow.persistEngine).toBeNull()
-      expect(flow.store.getState().values).toEqual({})
-    })
-
-    it('should persist across flow instances', () => {
-      const flowOne = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-        persist: {
-          key: 'shared-flow',
-        },
-      })
-
-      flowOne.setValues({ firstName: 'Shared' })
-      vi.advanceTimersByTime(1000)
-
-      // Create a new flow instance with the same key
-      const flowTwo = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-        persist: {
-          key: 'shared-flow',
-        },
-      })
-
-      expect(flowTwo.store.getState().values).toEqual({ firstName: 'Shared' })
-    })
-  })
-
-  describe('setValues', () => {
-    it('should update values in the store', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName', 'lastName'],
-        },
-      })
-
-      flow.setValues({ firstName: 'John' })
-
-      expect(flow.store.getState().values.firstName).toBe('John')
-    })
-
-    it('should merge values with existing ones', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName', 'lastName'],
-        },
-      })
-
-      flow.setValues({ firstName: 'John' })
-      flow.setValues({ lastName: 'Doe' })
-
-      expect(flow.store.getState().values).toEqual({
-        firstName: 'John',
-        lastName: 'Doe',
-      })
-    })
-
-    it('should set isDirty to true when values change', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-      })
-
-      expect(flow.store.getState().isDirty).toBe(false)
-
-      flow.setValues({ firstName: 'John' })
-
       expect(flow.store.getState().isDirty).toBe(true)
     })
 
-    it('should overwrite existing values', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-      })
+    it('should set a single field with setValue', () => {
+      const flow = createTestFlow()
 
-      flow.setValues({ firstName: 'John' })
-      flow.setValues({ firstName: 'Jane' })
+      flow.setValue('email', 'ada@example.com')
 
-      expect(flow.store.getState().values.firstName).toBe('Jane')
+      expect(flow.store.getState().values).toEqual({ email: 'ada@example.com' })
+      expect(flow.store.getState().isDirty).toBe(true)
     })
   })
 
-  describe('validator exposure', () => {
-    it('should expose the validator adapter', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-      })
+  describe('persistence', () => {
+    it('should not read storage until hydrate is called', () => {
+      mockStorage.setItem('draft', JSON.stringify({ firstName: 'Ada' }))
+      const getItem = vi.spyOn(mockStorage, 'getItem')
 
-      expect(flow.validator).toBeDefined()
-      expect(typeof flow.validator.validateStep).toBe('function')
-      expect(typeof flow.validator.validateAll).toBe('function')
+      const flow = createTestFlow('draft')
+
+      expect(getItem).not.toHaveBeenCalled()
+      expect(flow.store.getState().values).toEqual({})
+    })
+
+    it('should restore saved values on hydrate', () => {
+      mockStorage.setItem('draft', JSON.stringify({ firstName: 'Ada' }))
+      const flow = createTestFlow('draft')
+
+      flow.hydrate()
+
+      expect(flow.store.getState().values).toEqual({ firstName: 'Ada' })
+      expect(flow.store.getState().isDirty).toBe(false)
+    })
+
+    it('should drop saved fields the flow does not know', () => {
+      mockStorage.setItem(
+        'draft',
+        JSON.stringify({ firstName: 'Ada', password: 'secret' })
+      )
+      const flow = createTestFlow('draft')
+
+      flow.hydrate()
+
+      expect(flow.store.getState().values).toEqual({ firstName: 'Ada' })
+    })
+
+    it('should ignore malformed drafts', () => {
+      mockStorage.setItem('draft', '["not", "an", "object"]')
+      const flow = createTestFlow('draft')
+
+      flow.hydrate()
+
+      expect(flow.store.getState().values).toEqual({})
+    })
+
+    it('should only hydrate once', () => {
+      mockStorage.setItem('draft', JSON.stringify({ firstName: 'Ada' }))
+      const flow = createTestFlow('draft')
+
+      flow.hydrate()
+      flow.setValues({ firstName: 'Grace' })
+      flow.hydrate()
+
+      expect(flow.store.getState().values).toEqual({ firstName: 'Grace' })
+    })
+
+    it('should auto-save values after the debounce', () => {
+      const flow = createTestFlow('draft')
+
+      flow.setValues({ firstName: 'Ada' })
+      vi.advanceTimersByTime(1000)
+
+      expect(mockStorage.getItem('draft')).toBe(
+        JSON.stringify({ firstName: 'Ada' })
+      )
+    })
+
+    it('should expose a null persistEngine when persistence is off', () => {
+      expect(createTestFlow().persistEngine).toBeNull()
+      expect(createTestFlow('draft').persistEngine).not.toBeNull()
     })
   })
 
-  describe('persistEngine exposure', () => {
-    it('should expose persistEngine when configured', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-        persist: {
-          key: 'test',
-        },
-      })
+  describe('reset', () => {
+    it('should restore the initial state and clear the draft', () => {
+      const flow = createTestFlow('draft')
+      flow.setValues({ firstName: 'Ada' })
+      flow.next()
+      vi.advanceTimersByTime(1000)
 
-      expect(flow.persistEngine).not.toBeNull()
-    })
+      flow.reset()
+      vi.advanceTimersByTime(1000)
 
-    it('should expose null persistEngine when not configured', () => {
-      const flow = createFormFlow<TestData>({
-        schema: TestSchema,
-        steps: {
-          personal: ['firstName'],
-        },
-      })
-
-      expect(flow.persistEngine).toBeNull()
+      const state = flow.store.getState()
+      expect(state.values).toEqual({})
+      expect(state.currentStep).toBe('personal')
+      expect(state.visitedSteps).toEqual(['personal'])
+      expect(state.isDirty).toBe(false)
+      expect(mockStorage.getItem('draft')).toBeNull()
     })
   })
 })

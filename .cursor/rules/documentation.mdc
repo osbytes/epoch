@@ -8,14 +8,12 @@ alwaysApply: true
 
 ## Update Docs Directory
 - **ALWAYS** update files in the `docs/` directory when implementing or changing features.
-- Mark tasks as complete (`- [x]`) in the relevant day document as you finish them.
-- If a task doesn't exist in the docs, add it before implementing.
 
 ## Keep Feature Docs Current
 - When you change the public API, update:
-  - The relevant `docs/day-X-*.md` file
-  - `spike.md` high-level checkboxes
-  - `docs/README.md` status table if phases complete
+  - `docs/api-reference.md` for any exported function or type
+  - `docs/architecture.md` when internals or data flow change
+  - `docs/examples.md` and `README.md` when usage changes
 - When adding new concepts, add them to the appropriate architecture section in docs.
 
 ## Code Documentation
@@ -25,5 +23,4 @@ alwaysApply: true
 
 ## Anti-Patterns
 - ❌ Changing code without updating `docs/`
-- ❌ Submitting code without updating `spike.md` checkboxes
 - ❌ Adding features without documenting them

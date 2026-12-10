@@ -1,216 +1,170 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, expectTypeOf, vi } from 'vitest'
 import { z } from 'zod'
 import { createFormFlow } from './createFormFlow'
 
 const TestSchema = z.object({
-  firstName: z.string(),
-  lastName: z.string(),
-  email: z.string().email(),
-  street: z.string(),
-  city: z.string(),
+  firstName: z.string().min(1, 'First name is required'),
+  lastName: z.string().min(1, 'Last name is required'),
+  email: z.string().email('Invalid email'),
 })
 
-describe('createFormFlow', () => {
-  it('should create a flow with store and state machine', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName', 'lastName'],
-        address: ['street', 'city'],
-        review: [],
-      },
-    })
+function createTestFlow() {
+  return createFormFlow({
+    schema: TestSchema,
+    steps: {
+      personal: ['firstName', 'lastName'],
+      contact: ['email'],
+      review: [],
+    },
+  })
+}
 
-    expect(flow.store).toBeDefined()
-    expect(flow.stateMachine).toBeDefined()
+describe('createFormFlow navigation', () => {
+  it('should start on the first step with it marked visited', () => {
+    const flow = createTestFlow()
+    const state = flow.store.getState()
+
+    expect(state.currentStep).toBe('personal')
+    expect(state.visitedSteps).toEqual(['personal'])
+    expect(state.status).toBe('idle')
   })
 
-  it('should set initial currentStep to the first step in the store', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-        address: ['street'],
-      },
-    })
-
-    expect(flow.store.getState().currentStep).toBe('personal')
-  })
-
-  it('should advance to the next step and update the store', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-        address: ['street'],
-        review: [],
-      },
-    })
-
-    const result = flow.next()
-
-    expect(result).toBe('address')
-    expect(flow.store.getState().currentStep).toBe('address')
-    expect(flow.stateMachine.currentStep).toBe('address')
-  })
-
-  it('should go back and update the store', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-        address: ['street'],
-      },
-    })
-
-    flow.next()
-    const result = flow.back()
-
-    expect(result).toBe('personal')
-    expect(flow.store.getState().currentStep).toBe('personal')
-  })
-
-  it('should navigate to a specific step with goTo', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-        address: ['street'],
-        review: [],
-      },
-    })
-
-    const result = flow.goTo('review')
-
-    expect(result).toBe('review')
-    expect(flow.store.getState().currentStep).toBe('review')
-  })
-
-  it('should track visited steps in the store', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-        address: ['street'],
-        review: [],
-      },
-    })
-
-    expect(flow.store.getState().visitedSteps).toEqual(['personal'])
-
-    flow.next()
-    expect(flow.store.getState().visitedSteps).toEqual(['personal', 'address'])
-
-    flow.next()
-    expect(flow.store.getState().visitedSteps).toEqual([
+  it('should expose step names in order', () => {
+    expect(createTestFlow().stepNames).toEqual([
       'personal',
-      'address',
+      'contact',
       'review',
     ])
   })
 
-  it('should not duplicate visited steps when navigating back and forth', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-        address: ['street'],
-      },
-    })
+  it('should move forward and back', () => {
+    const flow = createTestFlow()
+
+    expect(flow.next()).toBe('contact')
+    expect(flow.next()).toBe('review')
+    expect(flow.back()).toBe('contact')
+    expect(flow.store.getState().currentStep).toBe('contact')
+  })
+
+  it('should return null at either end', () => {
+    const flow = createTestFlow()
+
+    expect(flow.back()).toBeNull()
+    flow.goTo('review')
+    expect(flow.next()).toBeNull()
+    expect(flow.store.getState().currentStep).toBe('review')
+  })
+
+  it('should jump with goTo and reject unknown steps at runtime', () => {
+    const flow = createTestFlow()
+    expect(flow.goTo('review')).toBe('review')
+    expect(Reflect.apply(flow.goTo, undefined, ['missing'])).toBeNull()
+  })
+
+  it('should track visited steps without duplicates', () => {
+    const flow = createTestFlow()
 
     flow.next()
     flow.back()
     flow.next()
 
-    expect(flow.store.getState().visitedSteps).toEqual(['personal', 'address'])
+    expect(flow.store.getState().visitedSteps).toEqual(['personal', 'contact'])
   })
 
-  it('should expose canNext, canBack, canSubmit from state machine', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-        address: ['street'],
-      },
-    })
+  it('should report canNext, canBack and canSubmit for the current step', () => {
+    const flow = createTestFlow()
 
-    expect(flow.canNext()).toBe(true)
-    expect(flow.canBack()).toBe(false)
-    expect(flow.canSubmit()).toBe(false)
-
-    flow.goTo('address')
-    expect(flow.canNext()).toBe(false)
-    expect(flow.canBack()).toBe(true)
-    expect(flow.canSubmit()).toBe(true)
+    expect([flow.canNext(), flow.canBack(), flow.canSubmit()]).toEqual([
+      true,
+      false,
+      false,
+    ])
+    flow.goTo('review')
+    expect([flow.canNext(), flow.canBack(), flow.canSubmit()]).toEqual([
+      false,
+      true,
+      true,
+    ])
   })
 
-  it('should notify subscribers when navigation changes state', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-        address: ['street'],
-      },
-    })
-
+  it('should notify subscribers on navigation', () => {
+    const flow = createTestFlow()
     const listener = vi.fn()
-    flow.store.subscribe(listener)
 
+    flow.store.subscribe(listener)
     flow.next()
 
     expect(listener).toHaveBeenCalled()
   })
 
-  it('should expose step names in order', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-        address: ['street'],
-        review: [],
-      },
-    })
+  it('should return the fields for a step', () => {
+    const flow = createTestFlow()
 
-    expect(flow.stepNames).toEqual(['personal', 'address', 'review'])
+    expect(flow.getStepFields('personal')).toEqual(['firstName', 'lastName'])
+    expect(flow.getStepFields('review')).toEqual([])
   })
 
-  it('should return null from next when on the last step', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-      },
-    })
+  it('should throw when there are no steps', () => {
+    expect(() => createFormFlow({ schema: TestSchema, steps: {} })).toThrow(
+      'createFormFlow needs at least one step.'
+    )
+  })
+})
 
-    const result = flow.next()
+describe('createFormFlow types', () => {
+  it('should infer step names as a literal union', () => {
+    const flow = createTestFlow()
 
-    expect(result).toBeNull()
+    expectTypeOf(flow.goTo)
+      .parameter(0)
+      .toEqualTypeOf<'personal' | 'contact' | 'review'>()
+    expectTypeOf(flow.store.getState().currentStep).toEqualTypeOf<
+      'personal' | 'contact' | 'review'
+    >()
   })
 
-  it('should return null from back when on the first step', () => {
+  it('should infer value and submit types from the schema', () => {
+    const TransformSchema = z.object({
+      age: z.string().transform((value) => Number(value)),
+    })
     const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-      },
+      schema: TransformSchema,
+      steps: { only: ['age'] },
+      mutation: async (input) => ({ received: input.age }),
     })
 
-    const result = flow.back()
-
-    expect(result).toBeNull()
+    expectTypeOf(flow.setValues)
+      .parameter(0)
+      .toEqualTypeOf<Partial<{ age: string }>>()
+    expectTypeOf(flow.submit).returns.resolves.toEqualTypeOf<{
+      received: number
+    } | null>()
   })
 
-  it('should return null from goTo with invalid step name', () => {
-    const flow = createFormFlow({
-      schema: TestSchema,
-      steps: {
-        personal: ['firstName'],
-      },
-    })
+  it('should type setValue by field', () => {
+    const flow = createTestFlow()
 
-    const result = flow.goTo('nonexistent')
+    expectTypeOf(flow.setValue<'email'>)
+      .parameter(1)
+      .toEqualTypeOf<string>()
+  })
+})
 
-    expect(result).toBeNull()
-    expect(flow.store.getState().currentStep).toBe('personal')
+describe('createFormFlow without a browser', () => {
+  it('should create and hydrate a persisted flow when localStorage is missing', () => {
+    const originalStorage = globalThis.localStorage
+    Reflect.deleteProperty(globalThis, 'localStorage')
+
+    try {
+      const flow = createFormFlow({
+        schema: TestSchema,
+        steps: { personal: ['firstName'] },
+        persist: { key: 'ssr-draft' },
+      })
+      expect(() => flow.hydrate()).not.toThrow()
+      expect(flow.store.getState().values).toEqual({})
+    } finally {
+      globalThis.localStorage = originalStorage
+    }
   })
 })

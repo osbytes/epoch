@@ -1,30 +1,13 @@
 import { useCallback, useSyncExternalStore } from 'react'
+import type { FieldErrors, FieldKey, FlowState } from '@epochflow/core'
 import { useFormFlowContext } from './FormFlowProvider'
 
 /**
- * Return type of the {@link useFormFlow} hook.
+ * Return type of the {@link useFormFlow} hook: the flow's state plus its actions.
  *
- * @typeParam T - The inferred type of the form schema.
+ * @typeParam TValues - The form values type.
  */
-export interface UseFormFlowReturn<T> {
-  /** Partial form values collected so far. */
-  values: Partial<T>
-  /** Validation errors keyed by field name. */
-  errors: Record<string, string[]>
-  /** Name of the currently active step. */
-  currentStep: string
-  /** List of steps the user has already visited. */
-  visitedSteps: string[]
-  /** Whether any field has been modified since initialization. */
-  isDirty: boolean
-  /** Whether the form is currently submitting. */
-  isSubmitting: boolean
-  /** Whether the current step is being validated. */
-  isValidating: boolean
-  /** Error thrown during the last submit attempt, if any. */
-  submitError: Error | null
-  /** Response data returned from a successful mutation. */
-  data: unknown | null
+export interface UseFormFlowReturn<TValues> extends FlowState<TValues> {
   /** Advances to the next step. */
   next: () => string | null
   /** Goes back to the previous step. */
@@ -38,13 +21,20 @@ export interface UseFormFlowReturn<T> {
   /** Whether the user is on the final step and can submit. */
   canSubmit: boolean
   /** Merges new values into the existing form state. */
-  setValues: (values: Record<string, unknown>) => void
+  setValues: (values: Partial<TValues>) => void
+  /** Sets a single field. */
+  setValue: <TField extends FieldKey<TValues>>(
+    field: TField,
+    value: TValues[TField]
+  ) => void
   /** Validates fields for the current step only. */
-  validateCurrentStep: () => Record<string, string[]> | null
-  /** Validates the entire form payload. */
-  validateAll: () => Record<string, string[]> | null
+  validateCurrentStep: () => Promise<FieldErrors<TValues> | null>
+  /** Validates the entire form. */
+  validateAll: () => Promise<FieldErrors<TValues> | null>
   /** Validates all fields and calls the configured mutation if valid. */
-  submit: () => Promise<unknown | null>
+  submit: () => Promise<unknown>
+  /** Clears values, errors, progress and the saved draft. */
+  reset: () => void
 }
 
 /**
@@ -53,11 +43,13 @@ export interface UseFormFlowReturn<T> {
  * Returns the current state, navigation helpers, validation, and submit
  * bound to the nearest {@link FormFlowProvider}.
  *
- * @typeParam T - The inferred type of the form schema.
+ * @typeParam TValues - The form values type.
  * @returns Reactive form flow state and actions.
  */
-export function useFormFlow<T>(): UseFormFlowReturn<T> {
-  const flow = useFormFlowContext<T>()
+export function useFormFlow<
+  TValues = Record<string, unknown>,
+>(): UseFormFlowReturn<TValues> {
+  const flow = useFormFlowContext<TValues>()
 
   const state = useSyncExternalStore(
     flow.store.subscribe,
@@ -68,31 +60,20 @@ export function useFormFlow<T>(): UseFormFlowReturn<T> {
   const next = useCallback(() => flow.next(), [flow])
   const back = useCallback(() => flow.back(), [flow])
   const goTo = useCallback((stepName: string) => flow.goTo(stepName), [flow])
-
   const setValues = useCallback(
-    (values: Record<string, unknown>) => flow.setValues(values),
+    (values: Partial<TValues>) => flow.setValues(values),
     [flow]
   )
-
   const validateCurrentStep = useCallback(
     () => flow.validateCurrentStep(),
     [flow]
   )
-
   const validateAll = useCallback(() => flow.validateAll(), [flow])
-
   const submit = useCallback(() => flow.submit(), [flow])
+  const reset = useCallback(() => flow.reset(), [flow])
 
   return {
-    values: state.values,
-    errors: state.errors,
-    currentStep: state.currentStep,
-    visitedSteps: state.visitedSteps,
-    isDirty: state.isDirty,
-    isSubmitting: state.isSubmitting,
-    isValidating: state.isValidating,
-    submitError: state.submitError,
-    data: state.data,
+    ...state,
     next,
     back,
     goTo,
@@ -100,8 +81,10 @@ export function useFormFlow<T>(): UseFormFlowReturn<T> {
     canBack: flow.canBack(),
     canSubmit: flow.canSubmit(),
     setValues,
+    setValue: flow.setValue,
     validateCurrentStep,
     validateAll,
     submit,
+    reset,
   }
 }

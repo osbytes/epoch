@@ -25,10 +25,9 @@ export function InviteStep(): JSX.Element {
   )
 
   const handleNext = useCallback((): void => {
-    const stepErrors = validateCurrentStep()
-    if (stepErrors === null) {
-      next()
-    }
+    void validateCurrentStep().then((stepErrors) => {
+      if (stepErrors === null) next()
+    })
   }, [validateCurrentStep, next])
 
   const updateEmail = useCallback(

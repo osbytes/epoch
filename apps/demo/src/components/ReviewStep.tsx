@@ -3,24 +3,15 @@ import { useFormFlow } from '@epochflow/react'
 import type { OnboardingData } from '../schema'
 
 export function ReviewStep(): JSX.Element {
-  const {
-    values,
-    errors,
-    isSubmitting,
-    submitError,
-    validateCurrentStep,
-    submit,
-    back,
-  } = useFormFlow<OnboardingData>()
+  const { values, errors, isSubmitting, submitError, submit, back } =
+    useFormFlow<OnboardingData>()
 
   const handleSubmit = useCallback((): void => {
-    const stepErrors = validateCurrentStep()
-    if (stepErrors === null) {
-      submit().catch((error: unknown) => {
-        console.error('Submit failed:', error)
-      })
-    }
-  }, [validateCurrentStep, submit])
+    // submit() validates the whole form before calling the mutation.
+    submit().catch((error: unknown) => {
+      console.error('Submit failed:', error)
+    })
+  }, [submit])
 
   const teammateEmails: string[] = Array.isArray(values.teammateEmails)
     ? values.teammateEmails

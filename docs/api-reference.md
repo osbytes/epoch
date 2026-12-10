@@ -10,15 +10,15 @@
   - [`createFormFlow`](#createformflow)
   - [`FlowConfig`](#flowconfig)
   - [`FlowState`](#flowstate)
+  - [`FlowStatus`](#flowstatus)
   - [`FormFlow`](#formflow)
   - [`createStore`](#createstore)
   - [`createPersistEngine`](#createpersistengine)
   - [`PersistConfig`](#persistconfig)
   - [`PersistEngine`](#persistengine)
-  - [`zodAdapter`](#zodadapter)
+  - [`standardSchemaAdapter`](#standardschemaadapter)
   - [`ValidationAdapter`](#validationadapter)
-  - [`createStateMachine`](#createstatemachine)
-  - [`FlowStatus`](#flowstatus)
+  - [Navigation helpers](#navigation-helpers)
 - [@epochflow/react](#epochflow-react)
   - [`FormFlowProvider`](#formflowprovider)
   - [`useFormFlow`](#useformflow)
@@ -33,10 +33,20 @@
 ### `createFormFlow`
 
 ```typescript
-function createFormFlow<T>(config: FlowConfig<T>): FormFlow<T>
+function createFormFlow<TValues, TOutput, const TSteps, TResult>(
+  config: FlowConfig<TValues, TOutput, TSteps, TResult>
+): FormFlow<TValues, TOutput, keyof TSteps & string, TResult>
 ```
 
-Creates a typed, multi-step form flow with validation, persistence, and optional mutation support.
+Creates a typed, multi-step form flow. Don't pass type arguments: they are inferred.
+
+- `TValues` and `TOutput` come from the schema's input and output types, so transforms work (values hold what the user types, `submit` sends the parsed output).
+- Step names become a literal union, so `goTo('reveiw')` is a type error, and each step's field list is checked against the schema.
+- `TResult` comes from what `mutation` resolves with, and types `data` and `submit()`.
+
+Creating a flow never touches storage, so it is safe at module scope in server-rendered apps. Saved drafts load when you call `flow.hydrate()`; `FormFlowProvider` does this for you in an effect.
+
+Throws if `steps` is empty.
 
 **Example:**
 
@@ -49,7 +59,7 @@ const flow = createFormFlow({
     review: [],
   },
   persist: { key: 'my-draft', debounceMs: 1000 },
-  mutation: trpc.leads.create,
+  mutation: (input) => api.createLead(input),
 })
 ```
 
@@ -58,96 +68,117 @@ const flow = createFormFlow({
 ### `FlowConfig`
 
 ```typescript
-interface FlowConfig<T> {
-  schema: z.ZodType<T>
-  steps: Record<string, (keyof T)[]>
+interface FlowConfig<TValues, TOutput, TSteps, TResult> {
+  schema: StandardSchemaV1<TValues, TOutput>
+  steps: TSteps // Record<string, readonly (keyof TValues & string)[]>
   persist?: { key: string; debounceMs?: number }
-  mutation?: (input: T) => Promise<unknown>
+  mutation?: (input: TOutput) => Promise<TResult>
 }
 ```
 
 | Property | Required | Description |
 |----------|----------|-------------|
-| `schema` | ✅ | Zod schema defining the shape and validation rules |
-| `steps` | ✅ | Maps step names → arrays of field names |
-| `persist` | ❌ | Configures localStorage draft persistence |
-| `mutation` | ❌ | Async function called when `submit()` succeeds validation |
+| `schema` | ✅ | Any [Standard Schema](https://standardschema.dev): Zod 3.24+ or 4, Valibot, ArkType, ... |
+| `steps` | ✅ | Step names mapped to the fields they contain, in display order |
+| `persist` | ❌ | Saves drafts to `localStorage` |
+| `mutation` | ❌ | Called with the parsed output when `submit()` passes validation |
 
 ---
 
 ### `FlowState`
 
 ```typescript
-interface FlowState<T = unknown> {
-  values: Partial<T>
-  errors: Record<string, string[]>
-  currentStep: string
-  visitedSteps: string[]
+interface FlowState<TValues, TStep extends string, TResult> {
+  values: Partial<TValues>
+  errors: FieldErrors<TValues>
+  currentStep: TStep
+  visitedSteps: TStep[]
+  status: FlowStatus
   isDirty: boolean
-  isSubmitting: boolean
-  isValidating: boolean
+  isValidating: boolean // status === 'validating'
+  isSubmitting: boolean // status === 'submitting'
   submitError: Error | null
-  data: unknown | null
+  data: TResult | null
 }
 ```
 
-The reactive state shape held by the internal store. React hooks return slices of this state.
+The reactive state held by the store. React hooks return this state.
+
+`FieldErrors<TValues>` maps field names, or dotted paths for nested fields such as `teammateEmails.0`, to error messages. Errors that belong to the whole form (for example a `.refine` with no path) are stored under `FORM_ERROR_KEY` (`'_form'`).
+
+---
+
+### `FlowStatus`
+
+```typescript
+type FlowStatus = 'idle' | 'hydrating' | 'validating' | 'submitting' | 'success' | 'error'
+```
+
+What the flow is doing right now. After a submit it stays `success` or `error` until the next action.
 
 ---
 
 ### `FormFlow`
 
 ```typescript
-interface FormFlow<T> {
-  config: FlowConfig<T>
-  store: ReturnType<typeof createStore<T>>
-  stateMachine: ReturnType<typeof createStateMachine>
-  validator: ValidationAdapter<T>
+interface FormFlow<TValues, TOutput, TStep extends string, TResult> {
+  store: Store<FlowState<TValues, TStep, TResult>>
+  validator: ValidationAdapter<TValues, TOutput>
   persistEngine: PersistEngine | null
-  stepNames: string[]
-  next: () => string | null
-  back: () => string | null
-  goTo: (stepName: string) => string | null
+  stepNames: readonly TStep[]
+  getStepFields: (stepName: TStep) => readonly (keyof TValues & string)[]
+  hydrate: () => void
+  next: () => TStep | null
+  back: () => TStep | null
+  goTo: (stepName: TStep) => TStep | null
   canNext: () => boolean
   canBack: () => boolean
   canSubmit: () => boolean
-  validateCurrentStep: () => Record<string, string[]> | null
-  validateAll: () => Record<string, string[]> | null
-  setValues: (values: Record<string, unknown>) => void
-  submit: () => Promise<unknown | null>
+  validateCurrentStep: () => Promise<FieldErrors<TValues> | null>
+  validateAll: () => Promise<FieldErrors<TValues> | null>
+  setValues: (values: Partial<TValues>) => void
+  setValue: <TField extends keyof TValues & string>(field: TField, value: TValues[TField]) => void
+  submit: () => Promise<TResult | null>
+  reset: () => void
 }
 ```
 
-The central instance returned by `createFormFlow`. You typically access these methods through React hooks rather than calling them directly.
+The instance returned by `createFormFlow`. You usually reach these through React hooks.
 
-**Navigation methods:**
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `next()` | `string \| null` | Advances to the next step; returns new step name or `null` |
-| `back()` | `string \| null` | Goes to previous step; returns new step name or `null` |
-| `goTo(name)` | `string \| null` | Jumps to named step; returns name or `null` if invalid |
-| `canNext()` | `boolean` | Whether current step is not the last |
-| `canBack()` | `boolean` | Whether current step is not the first |
-| `canSubmit()` | `boolean` | Whether on the final step |
-
-**Validation & mutation:**
+**Navigation:**
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `validateCurrentStep()` | `Record<string, string[]> \| null` | Validates only fields in `steps[currentStep]` |
-| `validateAll()` | `Record<string, string[]> \| null` | Validates entire schema against current values |
-| `setValues(partial)` | `void` | Merges new values into form state |
-| `submit()` | `Promise<unknown \| null>` | Validates all, then calls `mutation`; returns result or `null` |
+| `next()` | `TStep \| null` | Advances to the next step; `null` at the end |
+| `back()` | `TStep \| null` | Goes to the previous step; `null` at the start |
+| `goTo(name)` | `TStep \| null` | Jumps to a step; `null` if it doesn't exist |
+| `canNext()` / `canBack()` / `canSubmit()` | `boolean` | Whether there is a next step, a previous step, or this is the last step |
+| `getStepFields(name)` | `readonly string[]` | The fields that belong to a step |
+
+**Values, validation and submit:**
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `setValues(partial)` | `void` | Merges values into the form state and marks it dirty |
+| `setValue(field, value)` | `void` | Sets one field, typed by field |
+| `validateCurrentStep()` | `Promise<FieldErrors \| null>` | Validates the current step's fields and stores the errors |
+| `validateAll()` | `Promise<FieldErrors \| null>` | Validates the whole form and stores the errors |
+| `submit()` | `Promise<TResult \| null>` | Validates everything, then calls `mutation` with the parsed output; `null` if invalid or if the mutation threw (see `submitError`) |
+| `hydrate()` | `void` | Loads the saved draft, keeping only fields the flow knows; runs once |
+| `reset()` | `void` | Clears values, errors, progress and the saved draft |
+
+Validation is async because Standard Schema validators may be async.
 
 ---
 
 ### `createStore`
 
 ```typescript
-function createStore<T>(initialState: FlowState<T>): {
-  getState: () => FlowState<T>
-  setState: (partial: Partial<FlowState<T>>) => void
+function createStore<TState extends object>(initialState: TState): Store<TState>
+
+interface Store<TState> {
+  getState: () => TState
+  setState: (partial: Partial<TState>) => void
   subscribe: (listener: () => void) => () => void
 }
 ```
@@ -162,7 +193,7 @@ A minimal reactive store. Used internally by `createFormFlow`; exposed for advan
 function createPersistEngine(config: PersistConfig): PersistEngine
 ```
 
-Creates a `localStorage`-backed persistence engine.
+Creates a `localStorage`-backed persistence engine. Every method does nothing when `localStorage` is unavailable (server rendering, workers, blocked storage). `getBrowserStorage()` returns `localStorage` or `null` under the same rules.
 
 ---
 
@@ -189,75 +220,58 @@ interface PersistEngine {
   save: (data: unknown) => void
   load: () => unknown | null
   clear: () => void
-  connectToStore: <T>(store: {
-    getState: () => { values: Partial<T> }
+  connectToStore: <TValues>(store: {
+    getState: () => { values: Partial<TValues> }
     subscribe: (listener: () => void) => () => void
   }) => () => void
 }
 ```
 
-Handles saving, loading, and clearing persisted draft values. `connectToStore` auto-wires persistence to a reactive store.
+Saves, loads and clears draft values. `connectToStore` saves whenever the store's `values` change (not on error or status updates).
 
 ---
 
-### `zodAdapter`
+### `standardSchemaAdapter`
 
 ```typescript
-function zodAdapter<T>(schema: z.ZodType<T>): ValidationAdapter<T>
+function standardSchemaAdapter<TValues, TOutput>(
+  schema: StandardSchemaV1<TValues, TOutput>
+): ValidationAdapter<TValues, TOutput>
 ```
 
-Creates a Zod-based validation adapter. Used internally by `createFormFlow`.
+Validates against any Standard Schema. Used internally by `createFormFlow`.
 
 ---
 
 ### `ValidationAdapter`
 
 ```typescript
-interface ValidationAdapter<T> {
-  validateStep: (
-    stepFields: (keyof T)[],
-    values: Partial<T>
-  ) => Record<string, string[]> | null
-  validateAll: (values: unknown) => Record<string, string[]> | null
+interface ValidationAdapter<TValues, TOutput> {
+  validateFields: (fields: readonly string[], values: Partial<TValues>) => Promise<FieldErrors<TValues> | null>
+  validateAll: (values: Partial<TValues>) => Promise<
+    { success: true; data: TOutput } | { success: false; errors: FieldErrors<TValues> }
+  >
 }
 ```
 
 | Method | Description |
 |--------|-------------|
-| `validateStep(fields, values)` | Validates only the given fields against a `.pick()` of the schema |
-| `validateAll(values)` | Validates the full schema |
+| `validateFields(fields, values)` | Runs the whole schema and keeps only errors whose first path segment is one of `fields`, so it works with any validator |
+| `validateAll(values)` | Validates the full schema and returns the parsed output |
 
-Both return `null` on success, or a `Record<string, string[]>` of field → error messages on failure.
-
----
-
-### `createStateMachine`
-
-```typescript
-function createStateMachine(steps: string[]): {
-  get status(): FlowStatus
-  get currentStep(): string
-  canNext: () => boolean
-  canBack: () => boolean
-  canSubmit: () => boolean
-  next: () => string | null
-  back: () => string | null
-  goTo: (stepName: string) => string | null
-  setStatus: (status: FlowStatus) => void
-}
-```
-
-A linear navigation state machine. Used internally; exposed for framework adapters (Vue, Svelte, etc.).
+`formatIssues(issues)` turns Standard Schema issues into `FieldErrors`.
 
 ---
 
-### `FlowStatus`
+### Navigation helpers
 
 ```typescript
-type FlowStatus = 'idle' | 'validating' | 'navigating' | 'submitting' | 'success' | 'error'
+function getNextStep<TStep extends string>(steps: readonly TStep[], currentStep: TStep): TStep | null
+function getPreviousStep<TStep extends string>(steps: readonly TStep[], currentStep: TStep): TStep | null
+function isLastStep<TStep extends string>(steps: readonly TStep[], currentStep: TStep): boolean
 ```
 
-High-level status of the form flow.
+Pure functions over the step list. The current step lives in the flow's store; these only answer where you can go from it. Exposed for framework adapters.
 
 ---
 
@@ -266,16 +280,16 @@ High-level status of the form flow.
 ### `FormFlowProvider`
 
 ```tsx
-function FormFlowProvider<T>({
+function FormFlowProvider({
   children,
   flow,
 }: {
   children: React.ReactNode
-  flow: FormFlow<T>
+  flow: FormFlow
 }): JSX.Element
 ```
 
-Provides a form flow instance to all descendant components via React context.
+Provides a form flow instance to all descendant components via React context, and calls `flow.hydrate()` in an effect so saved drafts load only in the browser.
 
 **Example:**
 
@@ -290,42 +304,33 @@ Provides a form flow instance to all descendant components via React context.
 ### `useFormFlow`
 
 ```typescript
-function useFormFlow<T>(): UseFormFlowReturn<T>
+function useFormFlow<TValues>(): UseFormFlowReturn<TValues>
 ```
 
-Primary hook for consuming form state and actions.
-
-**Returns:**
+Primary hook for consuming form state and actions. Returns everything in [`FlowState`](#flowstate) plus:
 
 ```typescript
-interface UseFormFlowReturn<T> {
-  values: Partial<T>
-  errors: Record<string, string[]>
-  currentStep: string
-  visitedSteps: string[]
-  isDirty: boolean
-  isSubmitting: boolean
-  isValidating: boolean
-  submitError: Error | null
-  data: unknown | null
+interface UseFormFlowReturn<TValues> extends FlowState<TValues> {
   next: () => string | null
   back: () => string | null
   goTo: (stepName: string) => string | null
   canNext: boolean
   canBack: boolean
   canSubmit: boolean
-  setValues: (values: Record<string, unknown>) => void
-  validateCurrentStep: () => Record<string, string[]> | null
-  validateAll: () => Record<string, string[]> | null
-  submit: () => Promise<unknown | null>
+  setValues: (values: Partial<TValues>) => void
+  setValue: <TField extends keyof TValues & string>(field: TField, value: TValues[TField]) => void
+  validateCurrentStep: () => Promise<FieldErrors<TValues> | null>
+  validateAll: () => Promise<FieldErrors<TValues> | null>
+  submit: () => Promise<unknown>
+  reset: () => void
 }
 ```
 
-**Important:** Always pass your schema type as a generic for full type inference:
+Pass your form values type as a generic for typed values and setters:
 
 ```typescript
-const { values } = useFormFlow<OnboardingData>()
-// values.workspaceName is typed as string | undefined
+const { values, setValues } = useFormFlow<OnboardingData>()
+// values.workspaceName is string | undefined
 ```
 
 ---
@@ -333,7 +338,7 @@ const { values } = useFormFlow<OnboardingData>()
 ### `useFormFlowContext`
 
 ```typescript
-function useFormFlowContext<T>(): FormFlow<T>
+function useFormFlowContext<TValues>(): FormFlow<TValues>
 ```
 
 Returns the raw `FormFlow` instance from context. Useful for building custom hooks or framework adapters.
@@ -345,7 +350,7 @@ Returns the raw `FormFlow` instance from context. Useful for building custom hoo
 ### `useStepFields`
 
 ```typescript
-function useStepFields<T>(stepName: string): UseStepFieldsReturn
+function useStepFields(stepName: string): UseStepFieldsReturn
 ```
 
 Returns metadata about a specific step.
@@ -387,7 +392,7 @@ function StepIndicator() {
 ### `usePersistedDraft`
 
 ```typescript
-function usePersistedDraft<T>(): UsePersistedDraftReturn
+function usePersistedDraft(): UsePersistedDraftReturn
 ```
 
 Opt-in hook for building draft save / restore UI.
@@ -426,16 +431,16 @@ function DraftBanner() {
 
 ## Type Inference Chain
 
-Epoch Flow's type safety flows from your Zod schema through every layer:
+Epoch Flow's types flow from your schema through every layer:
 
 ```
-Zod Schema
+Schema (Zod, Valibot, ArkType, ...)
     ↓
-createFormFlow<T>({ schema, steps, ... })
+createFormFlow({ schema, steps, mutation })   →  values, step names and submit result inferred
     ↓
 FormFlowProvider flow={flow}
     ↓
-useFormFlow<YourType>()  →  typed values, errors, submit, etc.
+useFormFlow<YourValues>()  →  typed values, errors and setters
 ```
 
-If you skip the generic (`useFormFlow()` without `<YourType>`), values will be `Partial<unknown>` and you'll lose autocomplete and type checking.
+On the flow object itself everything is inferred. In React, pass your values type to `useFormFlow` (without it, values are `Record<string, unknown>`).

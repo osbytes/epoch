@@ -45,7 +45,7 @@ Full guides and API reference live in the [repository docs folder](https://githu
 | Peer | Versions |
 |------|-----------|
 | React / React DOM | `^18.0.0 \|\| ^19.0.0` |
-| Zod | `^3.22.0` |
+| Validator | Any [Standard Schema](https://standardschema.dev): Zod `^3.24` or `^4`, Valibot, ArkType |
 | tRPC client / server | `^10.0.0 \|\| ^11.0.0` (optional) |
 
 ## License

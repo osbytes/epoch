@@ -7,6 +7,7 @@ function createMockState(): FlowState<{ name: string }> {
     values: {},
     errors: {},
     currentStep: 'personal',
+    status: 'idle',
     visitedSteps: [],
     isDirty: false,
     isSubmitting: false,

@@ -13,20 +13,24 @@ const USE_CASE_OPTIONS = [
   'Other',
 ] as const
 
+function isTeamSize(value: string): value is OnboardingData['teamSize'] {
+  return TEAM_SIZE_OPTIONS.some((option) => option === value)
+}
+
 export function TeamStep(): JSX.Element {
   const { values, errors, setValues, validateCurrentStep, next, back } =
     useFormFlow<OnboardingData>()
 
   const handleNext = useCallback((): void => {
-    const stepErrors = validateCurrentStep()
-    if (stepErrors === null) {
-      next()
-    }
+    void validateCurrentStep().then((stepErrors) => {
+      if (stepErrors === null) next()
+    })
   }, [validateCurrentStep, next])
 
   const updateTeamSize = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>): void => {
-      setValues({ teamSize: event.target.value })
+      const selected = event.target.value
+      setValues({ teamSize: isTeamSize(selected) ? selected : undefined })
     },
     [setValues]
   )

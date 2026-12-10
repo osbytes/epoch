@@ -1,5 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { FormFlowProvider, useFormFlow, usePersistedDraft } from '@epochflow/react'
+import {
+  FormFlowProvider,
+  useFormFlow,
+  usePersistedDraft,
+} from '@epochflow/react'
 import type { OnboardingData } from './schema'
 import { onboardingFlow } from './flow'
 import { StepIndicator } from './components/StepIndicator'
@@ -13,7 +17,7 @@ const stepOrder = ['workspace', 'team', 'invite', 'review']
 
 function DraftBanner(): JSX.Element | null {
   const { shouldShowRestorePrompt, clearDraft, restoreDraft } =
-    usePersistedDraft<OnboardingData>()
+    usePersistedDraft()
   const [isVisible, setIsVisible] = useState(false)
 
   useEffect(() => {

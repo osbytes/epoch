@@ -30,14 +30,14 @@
 ┌─────────▼───────────────────────────────┐
 │         @epochflow/core                     │
 │  ┌──────────────┐  ┌─────────────────┐  │
-│  │ createStore  │  │ createStateMachine│ │
-│  │ (observable) │  │ (navigation)     │  │
+│  │ createStore  │  │ navigation helpers│ │
+│  │ (observable) │  │ (pure functions) │  │
 │  └───────┬──────┘  └────────┬────────┘  │
 │          │                  │            │
 │  ┌───────▼──────────────────▼────────┐  │
 │  │         createFormFlow            │  │
 │  │  ┌─────────┐    ┌──────────────┐ │  │
-│  │  │ zodAdapter│   │persistEngine │ │  │
+│  │  │ validator│    │persistEngine │ │  │
 │  │  └─────────┘    └──────────────┘ │  │
 │  └───────────────────────────────────┘  │
 └─────────────────────────────────────────┘
@@ -76,54 +76,38 @@ function createStore<T>(initialState: FlowState<T>) {
 
 ---
 
-## The State Machine (`createStateMachine`)
+## Navigation (`getNextStep`, `getPreviousStep`, `isLastStep`)
 
-Manages linear step progression with guards.
+The current step lives in one place: `store.currentStep`. Navigation is a set of pure functions over the ordered step list that answer "where can we go from here":
 
 ```typescript
-function createStateMachine(steps: string[]) {
-  let currentIndex = 0
-
-  return {
-    get currentStep() { return steps[currentIndex] ?? '' },
-    canNext: () => currentIndex < steps.length - 1,
-    canBack: () => currentIndex > 0,
-    canSubmit: () => currentIndex === steps.length - 1,
-    next: () => { /* advance if possible */ },
-    back: () => { /* retreat if possible */ },
-    goTo: (name) => { /* jump to named step */ },
-  }
-}
+getNextStep(stepNames, 'workspace')     // 'team'
+getPreviousStep(stepNames, 'workspace') // null
+isLastStep(stepNames, 'review')         // true
 ```
 
-**Design decision:** Linear by default. Non-linear navigation is supported via `goTo()`, but the state machine doesn't track a graph of allowed transitions. This keeps v1 simple while covering 90% of form wizards.
+**Why not a stateful machine?** An earlier version kept its own step index next to the store's `currentStep`, and the two could drift apart. With one source of truth, restoring a draft or resetting the form is just a store update.
 
 ---
 
-## Validation (`zodAdapter`)
+## Validation (`standardSchemaAdapter`)
+
+The schema can be anything that implements [Standard Schema](https://standardschema.dev) (Zod 3.24+ and 4, Valibot, ArkType, ...). Core copies the spec's types instead of importing a validator, so it has no runtime dependencies.
 
 ### Per-Step Validation
 
 When `validateCurrentStep()` is called:
 
 1. Look up the fields for `currentStep` from `config.steps`.
-2. If the schema is a `ZodObject`, create a `.pick()` schema with only those fields.
-3. Run `.safeParse()` against current values.
-4. Return formatted errors or `null`.
+2. Run the **whole** schema against the current values (awaiting it, since validators may be async).
+3. Keep only the issues whose first path segment is one of the step's fields.
+4. Store and return those errors, or `null`.
 
-```typescript
-const stepSchema = schema.pick({ workspaceName: true, urlSlug: true })
-const result = stepSchema.safeParse(values)
-```
-
-**Why `.pick()`?**
-
-- It preserves Zod's full validation logic (custom refinements, transforms, etc.) for just the visible fields.
-- It naturally handles optionality — if a step has no required fields, `.pick()` still validates whatever is present.
+**Why the whole schema instead of `.pick()`?** Picking only works for object schemas from one library. Filtering issues works with every Standard Schema validator. The trade-off: object-level refinements (`.refine` on the whole object) only run once every field is valid, so they surface at submit time.
 
 ### Full Validation
 
-`validateAll()` and `submit()` run `.safeParse()` against the **entire** schema. This catches cross-field validations (e.g., "if country is US, state is required") that step-level validation might miss.
+`validateAll()` and `submit()` validate the **entire** schema. This catches cross-field rules (e.g., "if country is US, state is required") that step-level validation can miss. Issues without a path go under `_form`.
 
 ---
 
@@ -131,9 +115,11 @@ const result = stepSchema.safeParse(values)
 
 ### How It Works
 
-1. **Load** on initialization — reads `localStorage` and hydrates `initialState.values`.
-2. **Auto-save** via store subscription — every `setState` triggers a debounced write.
-3. **Clear** on successful submit — removes the draft so users don't see stale data on return.
+1. **Load** on `flow.hydrate()`, never at creation, so server rendering never touches storage. `FormFlowProvider` calls it in an effect. Saved fields the flow doesn't know are dropped.
+2. **Auto-save** via store subscription — a debounced write whenever `values` change (error and status updates don't trigger a write).
+3. **Clear** on successful submit and on `reset()` — removes the draft so users don't see stale data on return.
+
+Every storage call does nothing when `localStorage` is unavailable (server, workers, blocked storage).
 
 ```typescript
 const engine = createPersistEngine({ key: 'draft', debounceMs: 1000 })
@@ -226,15 +212,13 @@ Persist engine debounce-saves to localStorage
 ### User Clicks Next
 
 ```
-Button onClick calls validateCurrentStep()
+Button onClick awaits validateCurrentStep()
     ↓
-Validator picks fields for current step
-    ↓
-Zod .safeParse() runs
+Whole schema validates; issues filtered to the current step's fields
     ↓
 If errors: store.errors updated, component shows errors
     ↓
-If valid: stateMachine.next() → new step name
+If valid: next() → getNextStep() picks the new step name
     ↓
 Store.currentStep updated
     ↓
@@ -246,17 +230,17 @@ Component re-renders with new step
 ```
 Button onClick calls submit()
     ↓
-validateAll() runs full Zod schema
+Full schema validates (status: 'validating')
     ↓
 If errors: store.errors updated, return null
     ↓
-If valid: store.isSubmitting = true
+If valid: status = 'submitting'
     ↓
-mutation(config.values) called with typed payload
+mutation(parsedOutput) called with the schema's typed output
     ↓
-On success: store.data = result, clear persist, return result
+On success: status = 'success', store.data = result, clear the draft, return result
     ↓
-On error: store.submitError = error, return null
+On error: status = 'error', store.submitError = error, return null
 ```
 
 ---

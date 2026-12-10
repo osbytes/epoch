@@ -50,7 +50,7 @@ npm install @trpc/client @trpc/server
 |-----------------|--------------------|
 | React           | `^18.0.0 \| ^19.0.0` |
 | React DOM       | `^18.0.0 \| ^19.0.0` |
-| Zod             | `^3.22.0`          |
+| Validator       | Any [Standard Schema](https://standardschema.dev): Zod `^3.24` or `^4`, Valibot, ArkType |
 | tRPC Client     | `^10.0.0 \| ^11.0.0` (optional) |
 | tRPC Server     | `^10.0.0 \| ^11.0.0` (optional) |
 
@@ -92,7 +92,9 @@ function PersonalStep() {
     useFormFlow<LeadData>()
 
   function handleNext() {
-    if (validateCurrentStep() === null) next()
+    void validateCurrentStep().then((errors) => {
+      if (errors === null) next()
+    })
   }
 
   return (

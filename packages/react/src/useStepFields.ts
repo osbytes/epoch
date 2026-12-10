@@ -18,12 +18,11 @@ export interface UseStepFieldsReturn {
  *
  * Useful for building step indicators or conditional UI.
  *
- * @typeParam T - The inferred type of the form schema.
  * @param stepName - The name of the step to inspect.
  * @returns Field list, current status, and visited status for the step.
  */
-export function useStepFields<T>(stepName: string): UseStepFieldsReturn {
-  const flow = useFormFlowContext<T>()
+export function useStepFields(stepName: string): UseStepFieldsReturn {
+  const flow = useFormFlowContext()
 
   const state = useSyncExternalStore(
     flow.store.subscribe,
@@ -31,13 +30,13 @@ export function useStepFields<T>(stepName: string): UseStepFieldsReturn {
     flow.store.getState
   )
 
-  const stepFields = flow.config.steps[stepName] ?? []
-  const isCurrent = state.currentStep === stepName
-  const isVisited = state.visitedSteps.includes(stepName)
+  const fields = flow.stepNames.includes(stepName)
+    ? [...flow.getStepFields(stepName)]
+    : []
 
   return {
-    fields: stepFields.map((field) => String(field)),
-    isCurrent,
-    isVisited,
+    fields,
+    isCurrent: state.currentStep === stepName,
+    isVisited: state.visitedSteps.includes(stepName),
   }
 }

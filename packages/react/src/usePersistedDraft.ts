@@ -30,12 +30,13 @@ export interface UsePersistedDraftReturn {
  *
  * Only works when `persist` is configured in `createFormFlow`.
  *
- * @typeParam T - The inferred type of the form schema.
  * @returns Draft status, restore-prompt visibility for this mount, and manual save/restore/clear actions.
  */
-export function usePersistedDraft<T>(): UsePersistedDraftReturn {
-  const flow = useFormFlowContext<T>()
+export function usePersistedDraft(): UsePersistedDraftReturn {
+  const flow = useFormFlowContext<Record<string, unknown>>()
 
+  // load() returns null when storage is unavailable, so this is safe during
+  // server rendering.
   const [hasDraft, setHasDraft] = useState(() => {
     if (flow.persistEngine === null) return false
     const saved = flow.persistEngine.load()

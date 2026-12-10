@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createPersistEngine } from './persist'
+import { createPersistEngine, getBrowserStorage } from './persist'
 import { createStore } from './createStore'
 
 class MockStorage implements Storage {
@@ -28,6 +28,11 @@ class MockStorage implements Storage {
   key(index: number): string | null {
     return Object.keys(this.data)[index] ?? null
   }
+}
+
+interface PersistTestState {
+  values: Record<string, unknown>
+  [key: string]: unknown
 }
 
 describe('createPersistEngine', () => {
@@ -146,7 +151,7 @@ describe('createPersistEngine', () => {
   describe('connectToStore', () => {
     it('should auto-save on store changes', () => {
       const engine = createPersistEngine({ key: 'test-draft' })
-      const store = createStore<unknown>({
+      const store = createStore<PersistTestState>({
         values: {},
         errors: {},
         currentStep: 'personal',
@@ -171,7 +176,7 @@ describe('createPersistEngine', () => {
 
     it('should debounce multiple store changes', () => {
       const engine = createPersistEngine({ key: 'test-draft' })
-      const store = createStore<unknown>({
+      const store = createStore<PersistTestState>({
         values: {},
         errors: {},
         currentStep: 'personal',
@@ -199,7 +204,7 @@ describe('createPersistEngine', () => {
 
     it('should return an unsubscribe function', () => {
       const engine = createPersistEngine({ key: 'test-draft' })
-      const store = createStore<unknown>({
+      const store = createStore<PersistTestState>({
         values: {},
         errors: {},
         currentStep: 'personal',
@@ -224,7 +229,7 @@ describe('createPersistEngine', () => {
 
     it('should save nested values correctly', () => {
       const engine = createPersistEngine({ key: 'test-draft' })
-      const store = createStore<unknown>({
+      const store = createStore<PersistTestState>({
         values: {},
         errors: {},
         currentStep: 'personal',
@@ -254,5 +259,45 @@ describe('createPersistEngine', () => {
         })
       )
     })
+
+    it('should not save when only non-value state changes', () => {
+      const engine = createPersistEngine({ key: 'test-draft' })
+      const store = createStore<PersistTestState>({ values: {}, errors: {} })
+
+      engine.connectToStore(store)
+      store.setState({ errors: { firstName: ['Required'] } })
+      vi.advanceTimersByTime(1000)
+
+      expect(mockStorage.getItem('test-draft')).toBeNull()
+    })
+  })
+})
+
+describe('createPersistEngine without localStorage', () => {
+  const originalStorage = globalThis.localStorage
+
+  beforeEach(() => {
+    Reflect.deleteProperty(globalThis, 'localStorage')
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    globalThis.localStorage = originalStorage
+    vi.useRealTimers()
+  })
+
+  it('should load null, and save and clear without throwing', () => {
+    const engine = createPersistEngine({ key: 'test-draft' })
+
+    expect(engine.load()).toBeNull()
+    expect(() => {
+      engine.save({ firstName: 'John' })
+      vi.advanceTimersByTime(1000)
+      engine.clear()
+    }).not.toThrow()
+  })
+
+  it('should report no browser storage', () => {
+    expect(getBrowserStorage()).toBeNull()
   })
 })
