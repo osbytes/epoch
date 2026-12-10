@@ -1,28 +1,43 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback } from 'react'
 import type {
   FieldErrors,
   FieldKey,
   FlowState,
+  FormFlow,
   GoToOptions,
   NavigationResult,
 } from '@epochflow/core'
-import { useFormFlowContext } from './FormFlowProvider'
+import { isFormFlow, useProvidedFlow } from './FormFlowProvider'
+import type {
+  AnyFormFlow,
+  FlowResult,
+  FlowStateOf,
+  FlowStep,
+  FlowValues,
+} from './flowTypes'
+import { useStoreSelector } from './useStoreSelector'
 
 /**
  * Return type of the {@link useFormFlow} hook: the flow's state plus its actions.
  *
  * @typeParam TValues - The form values type.
+ * @typeParam TStep - The step-name union.
+ * @typeParam TResult - What submit resolves with.
  */
-export interface UseFormFlowReturn<TValues> extends FlowState<TValues> {
+export interface UseFormFlowReturn<
+  TValues = Record<string, unknown>,
+  TStep extends string = string,
+  TResult = unknown,
+> extends FlowState<TValues, TStep, TResult> {
   /** Validates the current step, then moves to the next active step. */
-  next: () => Promise<NavigationResult<TValues>>
+  next: () => Promise<NavigationResult<TValues, TStep>>
   /** Goes back to the previous active step. */
-  back: () => string | null
+  back: () => TStep | null
   /** Jumps to a step, validating the steps before it when jumping forward. */
   goTo: (
-    stepName: string,
+    stepName: TStep,
     options?: GoToOptions
-  ) => Promise<NavigationResult<TValues>>
+  ) => Promise<NavigationResult<TValues, TStep>>
   /** Whether there is an active step after the current one. */
   canNext: boolean
   /** Whether there is an active step before the current one. */
@@ -40,36 +55,39 @@ export interface UseFormFlowReturn<TValues> extends FlowState<TValues> {
   validateCurrentStep: () => Promise<FieldErrors<TValues> | null>
   /** Validates the entire form. */
   validateAll: () => Promise<FieldErrors<TValues> | null>
-  /** Validates all fields and calls the configured mutation if valid. */
-  submit: () => Promise<unknown>
+  /** Validates all fields and submits if valid; resolves with the result or `null`. */
+  submit: () => Promise<TResult | null>
   /** Clears values, errors, progress and the saved draft. */
   reset: () => void
 }
 
-/**
- * Primary React hook for consuming a form flow.
- *
- * Returns the current state, navigation helpers, validation, and submit
- * bound to the nearest {@link FormFlowProvider}.
- *
- * @typeParam TValues - The form values type.
- * @returns Reactive form flow state and actions.
- */
-export function useFormFlow<
-  TValues = Record<string, unknown>,
->(): UseFormFlowReturn<TValues> {
-  const flow = useFormFlowContext<TValues>()
+/** {@link UseFormFlowReturn} for a flow type: `UseFormFlowReturnOf<typeof flow>`. */
+export type UseFormFlowReturnOf<TFlow> = UseFormFlowReturn<
+  FlowValues<TFlow>,
+  FlowStep<TFlow>,
+  FlowResult<TFlow>
+>
 
-  const state = useSyncExternalStore(
-    flow.store.subscribe,
-    flow.store.getState,
-    flow.store.getState
-  )
+type FlowActions<TValues, TStep extends string, TResult> = Omit<
+  UseFormFlowReturn<TValues, TStep, TResult>,
+  keyof FlowState
+>
 
+function selectState(state: FlowState): FlowState | null {
+  return state
+}
+
+function selectNothing(): null {
+  return null
+}
+
+function useFlowActions<TValues, TOutput, TStep extends string, TResult>(
+  flow: FormFlow<TValues, TOutput, TStep, TResult>
+): FlowActions<TValues, TStep, TResult> {
   const next = useCallback(() => flow.next(), [flow])
   const back = useCallback(() => flow.back(), [flow])
   const goTo = useCallback(
-    (stepName: string, options?: GoToOptions) => flow.goTo(stepName, options),
+    (stepName: TStep, options?: GoToOptions) => flow.goTo(stepName, options),
     [flow]
   )
   const setValues = useCallback(
@@ -85,7 +103,6 @@ export function useFormFlow<
   const reset = useCallback(() => flow.reset(), [flow])
 
   return {
-    ...state,
     next,
     back,
     goTo,
@@ -99,4 +116,53 @@ export function useFormFlow<
     submit,
     reset,
   }
+}
+
+/**
+ * Primary React hook for a form flow.
+ *
+ * - `useFormFlow<typeof flow>()` reads the flow from the nearest
+ *   {@link FormFlowProvider}, typed from the flow.
+ * - `useFormFlow(flow)` uses the flow you pass; no provider needed.
+ * - `useFormFlow(flow, selector)` returns only the selected slice and
+ *   re-renders only when it changes (shallow equality).
+ *
+ * @param flow - Optional flow; defaults to the provided one.
+ * @param selector - Optional function picking a slice of the state.
+ * @returns State and actions, or the selected slice.
+ * @throws If no flow is passed and there is no provider.
+ */
+export function useFormFlow<
+  TFlow extends AnyFormFlow = FormFlow,
+>(): UseFormFlowReturnOf<TFlow>
+export function useFormFlow<TFlow extends AnyFormFlow>(
+  flow: TFlow
+): UseFormFlowReturnOf<TFlow>
+export function useFormFlow<TFlow extends AnyFormFlow, TSelected>(
+  flow: TFlow,
+  selector: (state: FlowStateOf<TFlow>) => TSelected
+): TSelected
+export function useFormFlow(
+  flow?: AnyFormFlow,
+  selector?: (state: FlowState) => unknown
+): unknown {
+  const provided = useProvidedFlow()
+  const activeFlow = flow ?? provided
+  if (
+    !isFormFlow<Record<string, unknown>, unknown, string, unknown>(activeFlow)
+  ) {
+    throw new Error(
+      'useFormFlow needs a flow: pass one, or use it within a FormFlowProvider'
+    )
+  }
+  // Both subscriptions always run (hooks can't be conditional); the unused
+  // one selects a constant, so it never triggers a re-render.
+  const state = useStoreSelector(
+    activeFlow.store,
+    selector === undefined ? selectState : selectNothing
+  )
+  const selected = useStoreSelector(activeFlow.store, selector ?? selectNothing)
+  const actions = useFlowActions(activeFlow)
+  if (selector !== undefined || state === null) return selected
+  return { ...state, ...actions }
 }

@@ -1,5 +1,5 @@
 import { useFormFlow } from '@epochflow/react'
-import type { OnboardingData } from '../schema'
+import type { OnboardingFlow } from '../flow'
 
 interface WorkspaceResponse {
   success: boolean
@@ -26,7 +26,7 @@ function isWorkspaceResponse(value: unknown): value is WorkspaceResponse {
 }
 
 export function SuccessScreen(): JSX.Element {
-  const { data } = useFormFlow<OnboardingData>()
+  const { data } = useFormFlow<OnboardingFlow>()
 
   const response = isWorkspaceResponse(data) ? data : null
 

@@ -17,3 +17,6 @@ export const onboardingFlow = createFormFlow({
   },
   mutation: trpc.workspace.create,
 })
+
+/** The flow's type, for typed hooks: `useFormFlow<OnboardingFlow>()`. */
+export type OnboardingFlow = typeof onboardingFlow

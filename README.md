@@ -71,8 +71,6 @@ const LeadSchema = z.object({
   email: z.string().email(),
 })
 
-type LeadData = z.infer<typeof LeadSchema>
-
 const flow = createFormFlow({
   schema: LeadSchema,
   steps: {
@@ -90,7 +88,7 @@ const flow = createFormFlow({
 })
 
 function PersonalStep() {
-  const { values, errors, setValues, next } = useFormFlow<LeadData>()
+  const { values, errors, setValues, next } = useFormFlow<typeof flow>()
 
   function handleNext() {
     // Validates this step and only moves on when it passes.

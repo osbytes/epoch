@@ -1,10 +1,10 @@
 import { useCallback } from 'react'
 import { useFormFlow } from '@epochflow/react'
-import type { OnboardingData } from '../schema'
+import type { OnboardingFlow } from '../flow'
 
 export function ReviewStep(): JSX.Element {
   const { values, errors, isSubmitting, submitError, submit, back } =
-    useFormFlow<OnboardingData>()
+    useFormFlow<OnboardingFlow>()
 
   const handleSubmit = useCallback((): void => {
     // submit() validates the whole form before calling the mutation.

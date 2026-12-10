@@ -1,6 +1,7 @@
-import { useCallback, useSyncExternalStore } from 'react'
-import type { DraftSnapshot, DraftStatus } from '@epochflow/core'
+import { useCallback } from 'react'
+import type { DraftSnapshot, DraftStatus, FlowState } from '@epochflow/core'
 import { useFormFlowContext } from './FormFlowProvider'
+import { useStoreSelector } from './useStoreSelector'
 
 /**
  * Return type of the {@link usePersistedDraft} hook.
@@ -24,9 +25,23 @@ export interface UsePersistedDraftReturn {
   flushDraft: () => Promise<void>
 }
 
+type DraftFields = Pick<
+  FlowState,
+  'draftStatus' | 'pendingDraft' | 'lastSavedAt' | 'draftError'
+>
+
+function selectDraftFields(state: FlowState): DraftFields {
+  return {
+    draftStatus: state.draftStatus,
+    pendingDraft: state.pendingDraft,
+    lastSavedAt: state.lastSavedAt,
+    draftError: state.draftError,
+  }
+}
+
 /**
  * Draft status and actions, for building "Saved" indicators and
- * "restore your draft?" prompts.
+ * "restore your draft?" prompts. Re-renders only when draft fields change.
  *
  * Only does something when `drafts` is configured in `createFormFlow`.
  *
@@ -34,23 +49,15 @@ export interface UsePersistedDraftReturn {
  */
 export function usePersistedDraft(): UsePersistedDraftReturn {
   const flow = useFormFlowContext()
-
-  const state = useSyncExternalStore(
-    flow.store.subscribe,
-    flow.store.getState,
-    flow.store.getState
-  )
+  const draft = useStoreSelector(flow.store, selectDraftFields)
 
   const restoreDraft = useCallback(() => flow.restoreDraft(), [flow])
   const discardDraft = useCallback(() => flow.discardDraft(), [flow])
   const flushDraft = useCallback(() => flow.flushDraft(), [flow])
 
   return {
-    draftStatus: state.draftStatus,
-    pendingDraft: state.pendingDraft,
-    hasPendingDraft: state.pendingDraft !== null,
-    lastSavedAt: state.lastSavedAt,
-    draftError: state.draftError,
+    ...draft,
+    hasPendingDraft: draft.pendingDraft !== null,
     restoreDraft,
     discardDraft,
     flushDraft,

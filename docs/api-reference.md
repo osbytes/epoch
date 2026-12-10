@@ -402,16 +402,32 @@ Provides a form flow instance to all descendant components via React context, an
 ### `useFormFlow`
 
 ```typescript
-function useFormFlow<TValues>(): UseFormFlowReturn<TValues>
+// From the nearest provider, typed from the flow:
+function useFormFlow<TFlow = FormFlow>(): UseFormFlowReturnOf<TFlow>
+// With an explicit flow (no provider needed):
+function useFormFlow<TFlow>(flow: TFlow): UseFormFlowReturnOf<TFlow>
+// Only a slice of the state:
+function useFormFlow<TFlow, TSelected>(
+  flow: TFlow,
+  selector: (state: FlowStateOf<TFlow>) => TSelected
+): TSelected
 ```
 
-Primary hook for consuming form state and actions. Returns everything in [`FlowState`](#flowstate) plus:
+Primary hook for form state and actions. Pass the flow's **type**, not a values type: `useFormFlow<typeof onboardingFlow>()`. Values, step names and the submit result are inferred from it. Without a type argument, values are `Record<string, unknown>` and steps are `string`.
 
 ```typescript
-interface UseFormFlowReturn<TValues> extends FlowState<TValues> {
-  next: () => Promise<NavigationResult<TValues>>
-  back: () => string | null
-  goTo: (stepName: string, options?: { allowSkip?: boolean }) => Promise<NavigationResult<TValues>>
+const { values, setValues, goTo } = useFormFlow<typeof onboardingFlow>()
+// values.workspaceName is string | undefined
+goTo('reveiw') // type error: not a step of this flow
+```
+
+The full form returns everything in [`FlowState`](#flowstate) plus:
+
+```typescript
+interface UseFormFlowReturn<TValues, TStep, TResult> extends FlowState<TValues, TStep, TResult> {
+  next: () => Promise<NavigationResult<TValues, TStep>>
+  back: () => TStep | null
+  goTo: (stepName: TStep, options?: { allowSkip?: boolean }) => Promise<NavigationResult<TValues, TStep>>
   canNext: boolean
   canBack: boolean
   canSubmit: boolean
@@ -419,27 +435,34 @@ interface UseFormFlowReturn<TValues> extends FlowState<TValues> {
   setValue: <TField extends keyof TValues & string>(field: TField, value: TValues[TField]) => void
   validateCurrentStep: () => Promise<FieldErrors<TValues> | null>
   validateAll: () => Promise<FieldErrors<TValues> | null>
-  submit: () => Promise<unknown>
+  submit: () => Promise<TResult | null>
   reset: () => void
 }
 ```
 
-Pass your form values type as a generic for typed values and setters:
+The full form re-renders on every state change. **With a selector**, the component re-renders only when the selected slice changes, compared one level deep (`shallowEqual`), so a selector may return a new object or array each time:
 
 ```typescript
-const { values, setValues } = useFormFlow<OnboardingData>()
-// values.workspaceName is string | undefined
+const firstName = useFormFlow(onboardingFlow, (state) => state.values.workspaceName)
+const progress = useFormFlow(onboardingFlow, (state) => ({
+  step: state.currentStep,
+  visited: state.visitedSteps.length,
+}))
 ```
+
+Type helpers for your own components: `FlowValues<typeof flow>`, `FlowStep<typeof flow>`, `FlowResult<typeof flow>`, `FlowOutput<typeof flow>`, `FlowStateOf<typeof flow>` and `UseFormFlowReturnOf<typeof flow>`.
+
+**Throws** when no flow is passed and there is no `FormFlowProvider`.
 
 ---
 
 ### `useFormFlowContext`
 
 ```typescript
-function useFormFlowContext<TValues>(): FormFlow<TValues>
+function useFormFlowContext<TFlow = FormFlow>(): FormFlow<FlowValues<TFlow>, FlowOutput<TFlow>, FlowStep<TFlow>, FlowResult<TFlow>>
 ```
 
-Returns the raw `FormFlow` instance from context. Useful for building custom hooks or framework adapters.
+Returns the `FormFlow` instance from context, typed as the flow you name. Useful for building custom hooks or framework adapters.
 
 **Throws** if called outside of a `FormFlowProvider`.
 
@@ -448,10 +471,10 @@ Returns the raw `FormFlow` instance from context. Useful for building custom hoo
 ### `useStepFields`
 
 ```typescript
-function useStepFields(stepName: string): UseStepFieldsReturn
+function useStepFields<TFlow = FormFlow>(stepName: FlowStep<TFlow>): UseStepFieldsReturn
 ```
 
-Returns metadata about a specific step.
+Returns metadata about a specific step, and re-renders only when that step's status changes.
 
 ```typescript
 interface UseStepFieldsReturn {
@@ -465,24 +488,10 @@ interface UseStepFieldsReturn {
 **Use case:** Building a step indicator / progress bar.
 
 ```tsx
-function StepIndicator() {
-  const steps = ['personal', 'address', 'review']
-
-  return (
-    <div>
-      {steps.map((step) => {
-        const { isCurrent, isVisited } = useStepFields(step)
-        return (
-          <span
-            key={step}
-            className={isCurrent ? 'active' : isVisited ? 'completed' : 'pending'}
-          >
-            {step}
-          </span>
-        )
-      })}
-    </div>
-  )
+function StepDot({ step }: { step: FlowStep<typeof onboardingFlow> }) {
+  const { isCurrent, isVisited, isActive } = useStepFields<typeof onboardingFlow>(step)
+  if (!isActive) return null
+  return <span className={isCurrent ? 'active' : isVisited ? 'completed' : 'pending'}>{step}</span>
 }
 ```
 
@@ -611,11 +620,11 @@ Epoch Flow's types flow from your schema through every layer:
 ```
 Schema (Zod, Valibot, ArkType, ...)
     ↓
-createFormFlow({ schema, steps, mutation })   →  values, step names and submit result inferred
+createFormFlow({ schema, steps, submitTo })   →  values, step names and submit result inferred
     ↓
 FormFlowProvider flow={flow}
     ↓
-useFormFlow<YourValues>()  →  typed values, errors and setters
+useFormFlow<typeof flow>()  →  typed values, errors, setters, step names and data
 ```
 
-On the flow object itself everything is inferred. In React, pass your values type to `useFormFlow` (without it, values are `Record<string, unknown>`).
+On the flow object itself everything is inferred. In React, pass the flow's type to `useFormFlow` (or pass the flow itself: `useFormFlow(flow)`); without it, values are `Record<string, unknown>`.

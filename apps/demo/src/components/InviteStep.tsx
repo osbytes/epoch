@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react'
 import { useFormFlow } from '@epochflow/react'
-import type { OnboardingData } from '../schema'
+import type { OnboardingFlow } from '../flow'
 
 export function InviteStep(): JSX.Element {
   const { values, errors, setValues, next, back } =
-    useFormFlow<OnboardingData>()
+    useFormFlow<OnboardingFlow>()
 
   const existingEmails: string[] = Array.isArray(values.teammateEmails)
     ? values.teammateEmails

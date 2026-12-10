@@ -1,17 +1,20 @@
 import { useFormFlow } from '@epochflow/react'
-import type { OnboardingData } from '../schema'
+import type { FlowStep } from '@epochflow/react'
+import type { OnboardingFlow } from '../flow'
 
-const STEP_LABELS: Record<string, string> = {
+type OnboardingStep = FlowStep<OnboardingFlow>
+
+const STEP_LABELS: Record<OnboardingStep, string> = {
   workspace: 'Workspace',
   team: 'Team',
   invite: 'Invite',
   review: 'Review',
 }
 
-const STEP_ORDER = ['workspace', 'team', 'invite', 'review']
+const STEP_ORDER: OnboardingStep[] = ['workspace', 'team', 'invite', 'review']
 
 export function StepIndicator(): JSX.Element {
-  const { currentStep, visitedSteps } = useFormFlow<OnboardingData>()
+  const { currentStep, visitedSteps } = useFormFlow<OnboardingFlow>()
 
   const currentIndex = STEP_ORDER.indexOf(currentStep)
 

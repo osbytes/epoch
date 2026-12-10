@@ -150,6 +150,14 @@ This is the official React pattern for external stores. It:
 - Prevents tearing during rapid updates.
 - Works in SSR (server snapshot = client snapshot in our case).
 
+### Selectors
+
+Hooks subscribe through a small `useStoreSelector`: it caches the last selection per state and selector, and keeps the previous reference when the new slice is shallowly equal, so `useSyncExternalStore` sees a stable snapshot and skips the re-render. `useFormFlow(flow, selector)`, `useStepFields` and `usePersistedDraft` use it, so a step indicator doesn't re-render on every keystroke. The full `useFormFlow()` subscribes to the whole state.
+
+### Typing from the flow
+
+The hooks take the flow's type (`typeof flow`) and read the values, step and result types out of it with `infer`. The type argument is constrained to an `AnyFormFlow` shape with only covariant members, so any flow fits and a plain values type is rejected.
+
 ### Why Not Context + `useReducer`?
 
 - Context re-renders all consumers on every change. With `useSyncExternalStore`, only components calling the hook re-render.

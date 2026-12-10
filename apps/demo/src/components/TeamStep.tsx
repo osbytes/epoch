@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 import { useFormFlow } from '@epochflow/react'
 import type { OnboardingData } from '../schema'
+import type { OnboardingFlow } from '../flow'
 
 const TEAM_SIZE_OPTIONS = ['1-5', '6-20', '21-50', '51-100', '100+'] as const
 
@@ -19,7 +20,7 @@ function isTeamSize(value: string): value is OnboardingData['teamSize'] {
 
 export function TeamStep(): JSX.Element {
   const { values, errors, setValues, next, back } =
-    useFormFlow<OnboardingData>()
+    useFormFlow<OnboardingFlow>()
 
   const handleNext = useCallback((): void => {
     // next() validates the current step and only moves on when it passes.

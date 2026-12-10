@@ -4,7 +4,7 @@ import {
   useFormFlow,
   usePersistedDraft,
 } from '@epochflow/react'
-import type { OnboardingData } from './schema'
+import type { OnboardingFlow } from './flow'
 import { onboardingFlow } from './flow'
 import { StepIndicator } from './components/StepIndicator'
 import { WorkspaceStep } from './components/WorkspaceStep'
@@ -95,7 +95,7 @@ function DraftBanner(): JSX.Element | null {
 }
 
 function StepContent(): JSX.Element {
-  const { currentStep, data } = useFormFlow<OnboardingData>()
+  const { currentStep, data } = useFormFlow<OnboardingFlow>()
   const [animationKey, setAnimationKey] = useState(0)
   const previousStepRef = useRef(currentStep)
   const [direction, setDirection] = useState<'forward' | 'backward'>('forward')

@@ -1,9 +1,9 @@
 import { useCallback } from 'react'
 import { useFormFlow } from '@epochflow/react'
-import type { OnboardingData } from '../schema'
+import type { OnboardingFlow } from '../flow'
 
 export function WorkspaceStep(): JSX.Element {
-  const { values, errors, setValues, next } = useFormFlow<OnboardingData>()
+  const { values, errors, setValues, next } = useFormFlow<OnboardingFlow>()
 
   const handleNext = useCallback((): void => {
     // next() validates the current step and only moves on when it passes.

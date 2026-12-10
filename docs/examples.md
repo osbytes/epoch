@@ -105,7 +105,7 @@ In the `details` step component, conditionally render fields based on `values.fo
 
 ```tsx
 function DetailsStep() {
-  const { values, setValues } = useFormFlow<IntakeData>()
+  const { values, setValues } = useFormFlow<typeof intakeFlow>()
 
   return (
     <div>

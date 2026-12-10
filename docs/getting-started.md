@@ -100,6 +100,9 @@ export const onboardingFlow = createFormFlow({
     return response.json()
   },
 })
+
+/** The flow's type, for typed hooks: useFormFlow<OnboardingFlow>(). */
+export type OnboardingFlow = typeof onboardingFlow
 ```
 
 **What each option does:**
@@ -138,11 +141,10 @@ Use `useFormFlow` inside each step to read state, set values, and navigate.
 
 ```tsx
 import { useFormFlow } from '@epochflow/react'
-import type { OnboardingData } from './schema'
+import type { OnboardingFlow } from './flow'
 
 export function WorkspaceStep() {
-  const { values, errors, setValues, next } =
-    useFormFlow<OnboardingData>()
+  const { values, errors, setValues, next } = useFormFlow<OnboardingFlow>()
 
   async function handleNext() {
     // Validates this step first; stays put and fills `errors` if it fails.
@@ -181,7 +183,7 @@ export function WorkspaceStep() {
 
 1. **`next()` validates for you** — it runs your schema, reports errors only for the current step's fields, and only moves on when they pass. It's async, so `await` it if you need the result.
 2. **Pass partial objects to `setValues`** — it merges with existing state rather than replacing.
-3. **Type `useFormFlow<OnboardingData>()`** — this gives you typed `values` and errors.
+3. **Type `useFormFlow<OnboardingFlow>()`** with the flow's type (`typeof onboardingFlow`) — this gives you typed `values`, errors, step names and submit data.
 
 ---
 
@@ -297,5 +299,5 @@ export function ReviewStep() {
 | Problem | Cause | Fix |
 |---------|-------|-----|
 | "Values reset on refresh" | No `drafts` configured | Add `drafts: { storage: localStorageDraft({ key: '...' }) }` to `createFormFlow` |
-| "Type errors on `values`" | Missing generic on `useFormFlow` | Use `useFormFlow<YourDataType>()` |
+| "Type errors on `values`" | Missing or wrong generic on `useFormFlow` | Use `useFormFlow<typeof yourFlow>()`, not the values type |
 | "Submit button does nothing" | No `mutation` configured | Pass a `mutation` function to `createFormFlow` |
