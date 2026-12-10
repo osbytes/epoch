@@ -7,7 +7,7 @@
 ## Design Principles
 
 1. **Headless** — No UI opinions. Epoch Flow is data + logic only.
-2. **Framework-agnostic core** — The state machine, store, and validation run in vanilla JS.
+2. **Framework-agnostic core** — The store, navigation, validation and drafts are plain TypeScript.
 3. **Composable** — Works with React Hook Form, Zod, and tRPC without replacing them.
 4. **Type-safe end-to-end** — Your Zod schema type flows through every layer.
 
@@ -270,8 +270,9 @@ On error: status = 'error', store.submitError = error, return null
 
 | Package | Approximate Size (gzipped) |
 |---------|---------------------------|
-| `@epochflow/core` | ~1.7 KB |
-| `@epochflow/react` | ~7 KB |
-| **Total** | **~9 KB** |
+| `@epochflow/core` | ~3.8 KB |
+| `@epochflow/react` | ~1.3 KB |
+| `@epochflow/trpc` | ~1.1 KB |
+| **Core + React** | **~5 KB** |
 
-These are rough estimates from the build output. The core stays small because it has zero runtime dependencies.
+Measured with `gzip` on each package's `dist/index.js`. None of the packages has runtime dependencies besides `@epochflow/core`; React, its JSX runtime and tRPC are peer dependencies and are never bundled.

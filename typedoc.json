@@ -3,7 +3,8 @@
   "name": "Epoch Flow",
   "entryPoints": [
     "packages/core/src/index.ts",
-    "packages/react/src/index.ts"
+    "packages/react/src/index.ts",
+    "packages/trpc/src/index.ts"
   ],
   "out": "docs/api",
   "plugin": [],
@@ -12,7 +13,9 @@
   "excludePrivate": true,
   "excludeProtected": true,
   "readme": "none",
-  "sort": ["source-order"],
+  "sort": [
+    "source-order"
+  ],
   "kindSortOrder": [
     "Document",
     "Project",

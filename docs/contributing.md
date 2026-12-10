@@ -29,8 +29,9 @@ pnpm typecheck
 ```
 epoch/
 ├── packages/
-│   ├── core/          # Framework-agnostic state machine + persistence
-│   └── react/         # React provider and hooks
+│   ├── core/          # Framework-agnostic store, navigation, validation, drafts
+│   ├── react/         # React provider and hooks
+│   └── trpc/          # Server drafts over tRPC
 ├── apps/
 │   └── demo/          # SaaS onboarding wizard demo
 ├── docs/              # VitePress docs site (guides, API reference)

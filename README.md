@@ -9,25 +9,27 @@
   />
 </p>
 
-> Draft-aware, end-to-end typed multi-step form flows for React + tRPC + Zod.
+> Multi-step forms that save progress on your server, typed end to end, for React + tRPC.
 
 <!-- Org set to osbytes -->
 [![CI](https://github.com/osbytes/epoch/actions/workflows/ci.yml/badge.svg)](https://github.com/osbytes/epoch/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@epochflow/core)](https://www.npmjs.com/package/@epochflow/core)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Epoch Flow is a thin, headless workflow orchestrator that composes **Zod** and **tRPC** into typed, persistent, multi-step form flows — without replacing either of them.
+Epoch Flow is a small, headless library for multi-step forms. It takes your schema (Zod, Valibot, ArkType) and your tRPC API, and gives you guarded step navigation, per-step validation, drafts that follow the user across devices, and a typed submit, without replacing either.
 
 ## Features
 
-- **Step-based navigation** — Linear `next` / `back` / `goTo` with built-in guards
-- **Per-step Zod validation** — Only validate the fields visible on the current step
+- **Guarded navigation** — `next` / `back` / `goTo` validate before moving, so users can't skip unfinished steps
+- **Branching steps** — `when: (values) => ...` hides a step; navigation and submit skip it
+- **Per-step validation** — Any [Standard Schema](https://standardschema.dev) (Zod 3.24+ or 4, Valibot, ArkType), checked only for the current step's fields, plus optional async step checks (`validate`) such as "is this slug taken?"
 - **Drafts** — Saves values and the current step (debounced) to `localStorage` or your own storage; resumes where the user left off, with versioning and an optional restore prompt
 - **Typed tRPC mutations** — `submitTo: trpc.workspace.create`: the schema output must fit the procedure's input, and the result is typed
 - **Server drafts** — `@epochflow/trpc` keeps drafts on your server, per user, so people can resume on another device
 - **Headless by design** — Bring your own UI; zero styling opinions
-- **Framework-agnostic core** — Vanilla JS state machine + store; React bindings in a separate package
-- **Lightweight** — ~9 KB total (gzipped) including React bindings
+- **Typed from the schema** — values, step names and the submit result are inferred; `goTo('reveiw')` is a type error
+- **Framework-agnostic core** — Plain TypeScript store and navigation; React bindings in a separate package, with selectors to limit re-renders
+- **Lightweight** — about 5 KB gzipped for core and React bindings, about 1 KB for `@epochflow/trpc`, no runtime dependencies
 
 ## Install
 
@@ -124,7 +126,7 @@ Epoch Flow provides its own lightweight controlled-state form handling (`values`
 
 | Package | Purpose | Install |
 |---------|---------|---------|
-| `@epochflow/core` | Framework-agnostic state machine, store, validation, persistence | Included with `@epochflow/react` |
+| `@epochflow/core` | Framework-agnostic store, navigation, validation and drafts | Included with `@epochflow/react` |
 | `@epochflow/react` | React provider, hooks (`useFormFlow`, `useStepFields`, `usePersistedDraft`) | `npm i @epochflow/react` |
 | `@epochflow/trpc` | Server drafts over tRPC v11 (`createDraftRouter`, `trpcDraftStorage`) | `npm i @epochflow/trpc` |
 
@@ -133,8 +135,8 @@ Epoch Flow provides its own lightweight controlled-state form handling (`values`
 | Tool | What it does | How Epoch Flow differs |
 |------|-------------|---------------------|
 | **React Hook Form** | Performant form validation with uncontrolled inputs | Epoch Flow focuses on multi-step orchestration, persistence, and tRPC submission — not field-level performance. Use both together if you like. |
-| **[Wizzard](https://github.com/ZizzX/wizzard-packages)** | Modular headless wizard engine with multiple framework bindings | Epoch Flow is smaller and more opinionated: one factory (`createFormFlow`), one validation strategy (Zod), and first-class tRPC typing. |
-| **Rolling your own** | `useReducer` + `zodResolver` + `localStorage` | Epoch Flow saves you from writing and maintaining the same glue code in every project. |
+| **[Wizzard](https://github.com/ZizzX/wizzard-packages)** | Modular headless wizard engine with multiple framework bindings | Epoch Flow is smaller and more opinionated: one factory (`createFormFlow`), any Standard Schema validator, typed tRPC submits, and drafts kept on your server. |
+| **Rolling your own** | `useReducer` + `zodResolver` + `localStorage` | Epoch Flow saves you from writing and maintaining the same glue code in every project, including the tricky parts of server drafts: not overwriting a saved draft with an empty form, newest-wins across devices, versioning. |
 
 ## Demo
 

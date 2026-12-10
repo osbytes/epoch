@@ -3,7 +3,7 @@ import { defineConfig } from 'vitepress'
 export default defineConfig({
   title: 'Epoch Flow',
   description:
-    'Draft-aware, end-to-end typed multi-step form flows for React + tRPC + Zod.',
+    'Multi-step forms that save progress on your server, typed end to end, for React + tRPC.',
   base: '/epoch/',
   lastUpdated: true,
   cleanUrls: true,

@@ -12,5 +12,5 @@ export default defineConfig({
       external: ['zod'],
     },
   },
-  plugins: [dts()],
+  plugins: [dts({ exclude: ['**/*.test.ts'] })],
 })

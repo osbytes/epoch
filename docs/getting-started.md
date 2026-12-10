@@ -290,7 +290,7 @@ export function ReviewStep() {
 - **Add more steps** — just add keys to the `steps` config and new components.
 - **Skip steps conditionally** — give a step a `when` condition (see `StepDefinition` in the API reference).
 - **Style the step indicator** — see `useStepFields()` in the API reference.
-- **Read the architecture guide** — understand how the vanilla store and state machine work.
+- **Read the architecture guide** — understand how the store, navigation and drafts work.
 
 ---
 
